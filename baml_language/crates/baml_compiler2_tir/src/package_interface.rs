@@ -244,12 +244,9 @@ fn lower_class_method_signature<'db>(
         ));
     }
 
-    let return_type = sig.return_type.as_ref().map_or(
-        Ty::Unknown {
-            attr: TyAttr::default(),
-        },
-        |te| lower_type_expr_in_ns(db, te, pkg_items, ns_path, &all_generic_params, diags),
-    );
+    let return_type = sig.return_type.as_ref().map_or(Ty::unknown(), |te| {
+        lower_type_expr_in_ns(db, te, pkg_items, ns_path, &all_generic_params, diags)
+    });
 
     let declared_throws = sig
         .throws
@@ -312,12 +309,7 @@ pub fn package_interface<'db>(db: &'db dyn crate::Db, pkg_id: PackageId<'db>) ->
                             );
                             fields.push((field.name.clone(), field_ty));
                         } else {
-                            fields.push((
-                                field.name.clone(),
-                                Ty::Unknown {
-                                    attr: TyAttr::default(),
-                                },
-                            ));
+                            fields.push((field.name.clone(), Ty::unknown()));
                         }
                     }
 
@@ -373,9 +365,7 @@ pub fn package_interface<'db>(db: &'db dyn crate::Db, pkg_id: PackageId<'db>) ->
                         .map(|te| {
                             lower_type_expr_in_ns(db, &te.expr, pkg_items, &ta_ns, &[], &mut diags)
                         })
-                        .unwrap_or(Ty::Unknown {
-                            attr: TyAttr::default(),
-                        });
+                        .unwrap_or(Ty::unknown());
                     let qtn = qualify_def(db, *def, name);
                     ExportedType::TypeAlias { qtn, resolved }
                 }
@@ -420,21 +410,16 @@ pub fn package_interface<'db>(db: &'db dyn crate::Db, pkg_id: PackageId<'db>) ->
                 ));
             }
 
-            let return_type = sig.return_type.as_ref().map_or(
-                Ty::Unknown {
-                    attr: TyAttr::default(),
-                },
-                |te| {
-                    lower_type_expr_in_ns(
-                        db,
-                        te,
-                        pkg_items,
-                        &func_ns,
-                        &function_generic_params,
-                        &mut diags,
-                    )
-                },
-            );
+            let return_type = sig.return_type.as_ref().map_or(Ty::unknown(), |te| {
+                lower_type_expr_in_ns(
+                    db,
+                    te,
+                    pkg_items,
+                    &func_ns,
+                    &function_generic_params,
+                    &mut diags,
+                )
+            });
 
             let declared_throws = sig.throws.as_ref().map(|te| {
                 lower_type_expr_in_ns(
@@ -789,12 +774,7 @@ impl<'db> PackageResolutionContext<'db> {
                 );
                 fields.push((field.name.clone(), field_ty));
             } else {
-                fields.push((
-                    field.name.clone(),
-                    Ty::Unknown {
-                        attr: TyAttr::default(),
-                    },
-                ));
+                fields.push((field.name.clone(), Ty::unknown()));
             }
         }
         fields
@@ -870,17 +850,13 @@ fn def_to_ty<'db>(db: &'db dyn crate::Db, def: Definition<'db>) -> Ty {
             data.name.clone()
         }
         _ => {
-            return Ty::Unknown {
-                attr: TyAttr::default(),
-            };
+            return Ty::unknown();
         }
     };
     match def {
         Definition::Class(_) => Ty::Class(qualify_def(db, def, &name), vec![], TyAttr::default()),
         Definition::Enum(_) => Ty::Enum(qualify_def(db, def, &name), TyAttr::default()),
         Definition::TypeAlias(_) => Ty::TypeAlias(qualify_def(db, def, &name), TyAttr::default()),
-        _ => Ty::Unknown {
-            attr: TyAttr::default(),
-        },
+        _ => Ty::unknown(),
     }
 }

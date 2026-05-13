@@ -653,9 +653,7 @@ pub fn infer_scope_types<'db>(
                                 &mut diags,
                             )
                         })
-                        .unwrap_or(Ty::Unknown {
-                            attr: TyAttr::default(),
-                        });
+                        .unwrap_or(Ty::unknown());
 
                     // Report unresolved type diagnostics for return type
                     if !diags.is_empty() {
@@ -702,9 +700,7 @@ pub fn infer_scope_types<'db>(
                                         )
                                     })
                                 })
-                                .unwrap_or(Ty::Unknown {
-                                    attr: TyAttr::default(),
-                                })
+                                .unwrap_or(Ty::unknown())
                         } else {
                             let mut param_diags = Vec::new();
                             let ty = crate::lower_type_expr::lower_type_expr_in_ns(
@@ -794,12 +790,7 @@ pub fn infer_scope_types<'db>(
             // diagnostics. The loop below will override these with proper types.
             let captures = &index.scope_bindings[file_scope.index() as usize].captures;
             for (capture_name, _binding_id) in captures {
-                builder.add_local(
-                    capture_name.clone(),
-                    Ty::Unknown {
-                        attr: TyAttr::default(),
-                    },
-                );
+                builder.add_local(capture_name.clone(), Ty::unknown());
             }
 
             // Re-seed captured variables with their actual types by walking ALL
@@ -968,9 +959,7 @@ pub fn infer_scope_types<'db>(
                                             .and_then(|pts| pts.get(i))
                                             .map(|param| param.ty.clone())
                                     })
-                                    .unwrap_or(Ty::Unknown {
-                                        attr: TyAttr::default(),
-                                    });
+                                    .unwrap_or(Ty::unknown());
                                 builder.add_local(param.name.clone(), param_ty.clone());
                                 builder.param_types.push((param.name.clone(), param_ty));
                             }
@@ -1094,9 +1083,7 @@ pub fn infer_scope_types<'db>(
                                             .and_then(|pts| pts.get(i))
                                             .map(|param| param.ty.clone())
                                     })
-                                    .unwrap_or(Ty::Unknown {
-                                        attr: TyAttr::default(),
-                                    });
+                                    .unwrap_or(Ty::unknown());
                                 builder.add_local(param.name.clone(), param_ty.clone());
                                 builder.param_types.push((param.name.clone(), param_ty));
                             }
@@ -1352,9 +1339,7 @@ pub fn resolve_class_fields<'db>(
                     }
                     ty
                 })
-                .unwrap_or(Ty::Unknown {
-                    attr: TyAttr::default(),
-                });
+                .unwrap_or(Ty::unknown());
             (f.name.clone(), ty, f.attributes.clone())
         })
         .collect();
@@ -1399,9 +1384,7 @@ pub fn resolve_type_alias<'db>(
             }
             ty
         })
-        .unwrap_or(Ty::Unknown {
-            attr: TyAttr::default(),
-        });
+        .unwrap_or(Ty::unknown());
 
     Arc::new(ResolvedTypeAlias {
         ty,

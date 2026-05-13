@@ -105,15 +105,9 @@ fn collect_narrowings(
             if let Some((name, original_ty)) = null_check_name(*lhs, *rhs, body, expr_types) {
                 let (then_ty, else_ty) = if negated {
                     // !(x != null) == x == null
-                    (
-                        Ty::Primitive(PrimitiveType::Null, TyAttr::default()),
-                        remove_null(&original_ty),
-                    )
+                    (Ty::null(), remove_null(&original_ty))
                 } else {
-                    (
-                        remove_null(&original_ty),
-                        Ty::Primitive(PrimitiveType::Null, TyAttr::default()),
-                    )
+                    (remove_null(&original_ty), Ty::null())
                 };
                 out.push(Narrowing {
                     name,
@@ -132,15 +126,9 @@ fn collect_narrowings(
             if let Some((name, original_ty)) = null_check_name(*lhs, *rhs, body, expr_types) {
                 let (then_ty, else_ty) = if negated {
                     // !(x == null) == x != null
-                    (
-                        remove_null(&original_ty),
-                        Ty::Primitive(PrimitiveType::Null, TyAttr::default()),
-                    )
+                    (remove_null(&original_ty), Ty::null())
                 } else {
-                    (
-                        Ty::Primitive(PrimitiveType::Null, TyAttr::default()),
-                        remove_null(&original_ty),
-                    )
+                    (Ty::null(), remove_null(&original_ty))
                 };
                 out.push(Narrowing {
                     name,

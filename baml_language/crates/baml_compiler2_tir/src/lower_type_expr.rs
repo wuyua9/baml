@@ -153,9 +153,7 @@ pub fn lower_type_expr_in_ns(
                         Ty::TypeAlias(qualify_def(db, def, short), TyAttr::default())
                     }
                     // Let bindings are values, not types — produce Unknown in a type position.
-                    _ => Ty::Unknown {
-                        attr: TyAttr::default(),
-                    },
+                    _ => Ty::unknown(),
                 }
             } else {
                 // Check if this is a generic type parameter (e.g. T, K, V).
@@ -242,23 +240,21 @@ pub fn lower_type_expr_in_ns(
                     name: baml_base::Name::new(&name_str),
                     suggestions,
                 });
-                Ty::Unknown {
-                    attr: TyAttr::default(),
-                }
+                Ty::unknown()
             }
         }
-        TypeExpr::Int { .. } => Ty::Primitive(PrimitiveType::Int, TyAttr::default()),
-        TypeExpr::Float { .. } => Ty::Primitive(PrimitiveType::Float, TyAttr::default()),
-        TypeExpr::String { .. } => Ty::Primitive(PrimitiveType::String, TyAttr::default()),
-        TypeExpr::Bool { .. } => Ty::Primitive(PrimitiveType::Bool, TyAttr::default()),
-        TypeExpr::Null { .. } => Ty::Primitive(PrimitiveType::Null, TyAttr::default()),
+        TypeExpr::Int { .. } => Ty::int(),
+        TypeExpr::Float { .. } => Ty::float(),
+        TypeExpr::String { .. } => Ty::string(),
+        TypeExpr::Bool { .. } => Ty::bool(),
+        TypeExpr::Null { .. } => Ty::null(),
         TypeExpr::Never { .. } => Ty::Never {
             attr: TyAttr::default(),
         },
         TypeExpr::Void { .. } => Ty::Void {
             attr: TyAttr::default(),
         },
-        TypeExpr::Uint8Array { .. } => Ty::Primitive(PrimitiveType::Uint8Array, TyAttr::default()),
+        TypeExpr::Uint8Array { .. } => Ty::uint8_array(),
         TypeExpr::Media { kind, .. } => Ty::Primitive(
             match kind {
                 baml_base::MediaKind::Image => PrimitiveType::Image,
@@ -267,9 +263,7 @@ pub fn lower_type_expr_in_ns(
                 baml_base::MediaKind::Pdf => PrimitiveType::Pdf,
                 // Generic media — treated as unknown for type resolution purposes
                 baml_base::MediaKind::Generic => {
-                    return Ty::Unknown {
-                        attr: TyAttr::default(),
-                    };
+                    return Ty::unknown();
                 }
             },
             TyAttr::default(),
@@ -391,9 +385,7 @@ pub fn lower_type_expr_in_ns(
         TypeExpr::BuiltinUnknown { .. } => Ty::BuiltinUnknown {
             attr: TyAttr::default(),
         },
-        TypeExpr::Error { .. } | TypeExpr::Unknown { .. } => Ty::Unknown {
-            attr: TyAttr::default(),
-        },
+        TypeExpr::Error { .. } | TypeExpr::Unknown { .. } => Ty::unknown(),
         // Dedicated Ty::Type variant — see ty.rs doc comment for design rationale.
         TypeExpr::Type { .. } => Ty::Type {
             attr: TyAttr::default(),

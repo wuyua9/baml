@@ -3,10 +3,7 @@ use std::collections::BTreeSet;
 use baml_base::Name;
 use baml_compiler2_ast::{Expr, ExprBody, ExprId, Stmt, StmtId};
 
-use crate::{
-    throw_inference::flatten_ty_to_facts,
-    ty::{Ty, TyAttr},
-};
+use crate::{throw_inference::flatten_ty_to_facts, ty::Ty};
 
 pub(crate) trait ThrowsAnalysisContext {
     fn expression_type(&self, expr_id: ExprId) -> Option<Ty>;
@@ -54,9 +51,7 @@ fn collect_value_throw_facts<C: ThrowsAnalysisContext>(
 ) {
     let thrown_ty = context
         .expression_type(value_expr_id)
-        .unwrap_or(Ty::Unknown {
-            attr: TyAttr::default(),
-        });
+        .unwrap_or(Ty::unknown());
     out.extend(flatten_ty_to_facts(&thrown_ty));
 }
 
@@ -83,9 +78,7 @@ pub(crate) fn collect_callee_escaping_throws<C: ThrowsAnalysisContext>(
     }
 
     if !accounted {
-        out.insert(Ty::Unknown {
-            attr: TyAttr::default(),
-        });
+        out.insert(Ty::unknown());
     }
 }
 

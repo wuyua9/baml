@@ -1069,35 +1069,21 @@ mod tests {
     #[test]
     fn test_simple_alias() {
         let mut aliases = HashMap::new();
-        aliases.insert(
-            qn("MyInt"),
-            Ty::Primitive(PrimitiveType::Int, TyAttr::default()),
-        );
+        aliases.insert(qn("MyInt"), Ty::int());
 
-        assert!(is_subtype_of(
-            &type_alias("MyInt"),
-            &Ty::Primitive(PrimitiveType::Int, TyAttr::default()),
-            &aliases
-        ));
-        assert!(is_subtype_of(
-            &Ty::Primitive(PrimitiveType::Int, TyAttr::default()),
-            &type_alias("MyInt"),
-            &aliases
-        ));
+        assert!(is_subtype_of(&type_alias("MyInt"), &Ty::int(), &aliases));
+        assert!(is_subtype_of(&Ty::int(), &type_alias("MyInt"), &aliases));
     }
 
     #[test]
     fn test_transitive_alias() {
         let mut aliases = HashMap::new();
-        aliases.insert(
-            qn("MyInt"),
-            Ty::Primitive(PrimitiveType::Int, TyAttr::default()),
-        );
+        aliases.insert(qn("MyInt"), Ty::int());
         aliases.insert(qn("AnotherInt"), type_alias("MyInt"));
 
         assert!(is_subtype_of(
             &type_alias("AnotherInt"),
-            &Ty::Primitive(PrimitiveType::Int, TyAttr::default()),
+            &Ty::int(),
             &aliases
         ));
         assert!(is_subtype_of(
@@ -1112,27 +1098,21 @@ mod tests {
         let mut aliases = HashMap::new();
         aliases.insert(
             qn("IntOrString"),
-            Ty::Union(
-                vec![
-                    Ty::Primitive(PrimitiveType::Int, TyAttr::default()),
-                    Ty::Primitive(PrimitiveType::String, TyAttr::default()),
-                ],
-                TyAttr::default(),
-            ),
+            Ty::Union(vec![Ty::int(), Ty::string()], TyAttr::default()),
         );
 
         assert!(is_subtype_of(
-            &Ty::Primitive(PrimitiveType::Int, TyAttr::default()),
+            &Ty::int(),
             &type_alias("IntOrString"),
             &aliases
         ));
         assert!(is_subtype_of(
-            &Ty::Primitive(PrimitiveType::String, TyAttr::default()),
+            &Ty::string(),
             &type_alias("IntOrString"),
             &aliases
         ));
         assert!(!is_subtype_of(
-            &Ty::Primitive(PrimitiveType::Bool, TyAttr::default()),
+            &Ty::bool(),
             &type_alias("IntOrString"),
             &aliases
         ));
@@ -1143,13 +1123,7 @@ mod tests {
         let mut aliases = HashMap::new();
         aliases.insert(
             qn("List"),
-            Ty::Union(
-                vec![
-                    Ty::Primitive(PrimitiveType::Null, TyAttr::default()),
-                    type_alias("List"),
-                ],
-                TyAttr::default(),
-            ),
+            Ty::Union(vec![Ty::null(), type_alias("List")], TyAttr::default()),
         );
 
         let recursive = find_recursive_aliases(&aliases);
@@ -1159,10 +1133,7 @@ mod tests {
     #[test]
     fn test_non_recursive_not_marked() {
         let mut aliases = HashMap::new();
-        aliases.insert(
-            qn("MyInt"),
-            Ty::Primitive(PrimitiveType::Int, TyAttr::default()),
-        );
+        aliases.insert(qn("MyInt"), Ty::int());
 
         let recursive = find_recursive_aliases(&aliases);
         assert!(!recursive.contains(&qn("MyInt")));
@@ -1176,14 +1147,14 @@ mod tests {
             &Ty::Never {
                 attr: TyAttr::default()
             },
-            &Ty::Primitive(PrimitiveType::Int, TyAttr::default()),
+            &Ty::int(),
             &aliases
         ));
         assert!(is_subtype_of(
             &Ty::Never {
                 attr: TyAttr::default()
             },
-            &Ty::Primitive(PrimitiveType::String, TyAttr::default()),
+            &Ty::string(),
             &aliases
         ));
         assert!(is_subtype_of(
@@ -1197,10 +1168,7 @@ mod tests {
             &Ty::Never {
                 attr: TyAttr::default()
             },
-            &Ty::Optional(
-                Box::new(Ty::Primitive(PrimitiveType::Int, TyAttr::default())),
-                TyAttr::default()
-            ),
+            &Ty::Optional(Box::new(Ty::int()), TyAttr::default()),
             &aliases
         ));
     }
@@ -1208,16 +1176,8 @@ mod tests {
     #[test]
     fn test_int_subtype_of_float() {
         let aliases = HashMap::new();
-        assert!(is_subtype_of(
-            &Ty::Primitive(PrimitiveType::Int, TyAttr::default()),
-            &Ty::Primitive(PrimitiveType::Float, TyAttr::default()),
-            &aliases
-        ));
-        assert!(!is_subtype_of(
-            &Ty::Primitive(PrimitiveType::Float, TyAttr::default()),
-            &Ty::Primitive(PrimitiveType::Int, TyAttr::default()),
-            &aliases
-        ));
+        assert!(is_subtype_of(&Ty::int(), &Ty::float(), &aliases));
+        assert!(!is_subtype_of(&Ty::float(), &Ty::int(), &aliases));
     }
 
     #[test]
@@ -1226,12 +1186,12 @@ mod tests {
         // Fresh and Regular should both be subtypes of their base primitive
         assert!(is_subtype_of(
             &Ty::Literal(LiteralValue::Int(42), Freshness::Fresh, TyAttr::default()),
-            &Ty::Primitive(PrimitiveType::Int, TyAttr::default()),
+            &Ty::int(),
             &aliases
         ));
         assert!(is_subtype_of(
             &Ty::Literal(LiteralValue::Int(42), Freshness::Regular, TyAttr::default()),
-            &Ty::Primitive(PrimitiveType::Float, TyAttr::default()),
+            &Ty::float(),
             &aliases
         ));
         assert!(is_subtype_of(
@@ -1240,12 +1200,12 @@ mod tests {
                 Freshness::Fresh,
                 TyAttr::default()
             ),
-            &Ty::Primitive(PrimitiveType::String, TyAttr::default()),
+            &Ty::string(),
             &aliases
         ));
         assert!(!is_subtype_of(
             &Ty::Literal(LiteralValue::Int(42), Freshness::Fresh, TyAttr::default()),
-            &Ty::Primitive(PrimitiveType::String, TyAttr::default()),
+            &Ty::string(),
             &aliases
         ));
         // Freshness is ignored for subtyping: Fresh(1) <: Regular(1)
@@ -1279,7 +1239,7 @@ mod tests {
                 PrimitiveType::Int,
                 TyAttr::default(),
             ))],
-            ret: Box::new(Ty::Primitive(PrimitiveType::Int, TyAttr::default())),
+            ret: Box::new(Ty::int()),
             throws: Box::new(Ty::Never {
                 attr: TyAttr::default(),
             }),
@@ -1290,7 +1250,7 @@ mod tests {
                 PrimitiveType::Int,
                 TyAttr::default(),
             ))],
-            ret: Box::new(Ty::Primitive(PrimitiveType::Float, TyAttr::default())),
+            ret: Box::new(Ty::float()),
             throws: Box::new(Ty::Never {
                 attr: TyAttr::default(),
             }),
@@ -1308,7 +1268,7 @@ mod tests {
                 PrimitiveType::Float,
                 TyAttr::default(),
             ))],
-            ret: Box::new(Ty::Primitive(PrimitiveType::String, TyAttr::default())),
+            ret: Box::new(Ty::string()),
             throws: Box::new(Ty::Never {
                 attr: TyAttr::default(),
             }),
@@ -1319,7 +1279,7 @@ mod tests {
                 PrimitiveType::Int,
                 TyAttr::default(),
             ))],
-            ret: Box::new(Ty::Primitive(PrimitiveType::String, TyAttr::default())),
+            ret: Box::new(Ty::string()),
             throws: Box::new(Ty::Never {
                 attr: TyAttr::default(),
             }),
@@ -1337,7 +1297,7 @@ mod tests {
                 PrimitiveType::Int,
                 TyAttr::default(),
             ))],
-            ret: Box::new(Ty::Primitive(PrimitiveType::String, TyAttr::default())),
+            ret: Box::new(Ty::string()),
             throws: Box::new(Ty::Never {
                 attr: TyAttr::default(),
             }),
@@ -1348,7 +1308,7 @@ mod tests {
                 PrimitiveType::Int,
                 TyAttr::default(),
             ))],
-            ret: Box::new(Ty::Primitive(PrimitiveType::String, TyAttr::default())),
+            ret: Box::new(Ty::string()),
             throws: Box::new(Ty::Union(
                 vec![
                     Ty::Enum(qn("IoError"), TyAttr::default()),
@@ -1367,14 +1327,11 @@ mod tests {
         let aliases = HashMap::new();
         let with_two_optionals = Ty::Function {
             params: vec![
-                required_param(Ty::Primitive(PrimitiveType::String, TyAttr::default())),
-                optional_param("max", Ty::Primitive(PrimitiveType::Int, TyAttr::default())),
-                optional_param(
-                    "filter",
-                    Ty::Primitive(PrimitiveType::String, TyAttr::default()),
-                ),
+                required_param(Ty::string()),
+                optional_param("max", Ty::int()),
+                optional_param("filter", Ty::string()),
             ],
-            ret: Box::new(Ty::Primitive(PrimitiveType::String, TyAttr::default())),
+            ret: Box::new(Ty::string()),
             throws: Box::new(Ty::Never {
                 attr: TyAttr::default(),
             }),
@@ -1382,13 +1339,10 @@ mod tests {
         };
         let with_one_optional = Ty::Function {
             params: vec![
-                required_param(Ty::Primitive(PrimitiveType::String, TyAttr::default())),
-                optional_param(
-                    "filter",
-                    Ty::Primitive(PrimitiveType::String, TyAttr::default()),
-                ),
+                required_param(Ty::string()),
+                optional_param("filter", Ty::string()),
             ],
-            ret: Box::new(Ty::Primitive(PrimitiveType::String, TyAttr::default())),
+            ret: Box::new(Ty::string()),
             throws: Box::new(Ty::Never {
                 attr: TyAttr::default(),
             }),
@@ -1412,14 +1366,11 @@ mod tests {
         let aliases = HashMap::new();
         let f1 = Ty::Function {
             params: vec![
-                required_param(Ty::Primitive(PrimitiveType::String, TyAttr::default())),
-                optional_param("max", Ty::Primitive(PrimitiveType::Int, TyAttr::default())),
-                optional_param(
-                    "filter",
-                    Ty::Primitive(PrimitiveType::String, TyAttr::default()),
-                ),
+                required_param(Ty::string()),
+                optional_param("max", Ty::int()),
+                optional_param("filter", Ty::string()),
             ],
-            ret: Box::new(Ty::Primitive(PrimitiveType::String, TyAttr::default())),
+            ret: Box::new(Ty::string()),
             throws: Box::new(Ty::Never {
                 attr: TyAttr::default(),
             }),
@@ -1427,14 +1378,11 @@ mod tests {
         };
         let f2 = Ty::Function {
             params: vec![
-                required_param(Ty::Primitive(PrimitiveType::String, TyAttr::default())),
-                optional_param(
-                    "filter",
-                    Ty::Primitive(PrimitiveType::String, TyAttr::default()),
-                ),
-                optional_param("max", Ty::Primitive(PrimitiveType::Int, TyAttr::default())),
+                required_param(Ty::string()),
+                optional_param("filter", Ty::string()),
+                optional_param("max", Ty::int()),
             ],
-            ret: Box::new(Ty::Primitive(PrimitiveType::String, TyAttr::default())),
+            ret: Box::new(Ty::string()),
             throws: Box::new(Ty::Never {
                 attr: TyAttr::default(),
             }),
@@ -1449,11 +1397,8 @@ mod tests {
     fn test_function_optional_and_required_params_are_incomparable() {
         let aliases = HashMap::new();
         let optional = Ty::Function {
-            params: vec![optional_param(
-                "value",
-                Ty::Primitive(PrimitiveType::Int, TyAttr::default()),
-            )],
-            ret: Box::new(Ty::Primitive(PrimitiveType::String, TyAttr::default())),
+            params: vec![optional_param("value", Ty::int())],
+            ret: Box::new(Ty::string()),
             throws: Box::new(Ty::Never {
                 attr: TyAttr::default(),
             }),
@@ -1462,9 +1407,9 @@ mod tests {
         let required = Ty::Function {
             params: vec![FunctionParamTy::required(
                 Some(Name::new("value")),
-                Ty::Primitive(PrimitiveType::Int, TyAttr::default()),
+                Ty::int(),
             )],
-            ret: Box::new(Ty::Primitive(PrimitiveType::String, TyAttr::default())),
+            ret: Box::new(Ty::string()),
             throws: Box::new(Ty::Never {
                 attr: TyAttr::default(),
             }),
@@ -1480,29 +1425,20 @@ mod tests {
         let aliases = HashMap::new();
         // int <: int?
         assert!(is_subtype_of(
-            &Ty::Primitive(PrimitiveType::Int, TyAttr::default()),
-            &Ty::Optional(
-                Box::new(Ty::Primitive(PrimitiveType::Int, TyAttr::default())),
-                TyAttr::default()
-            ),
+            &Ty::int(),
+            &Ty::Optional(Box::new(Ty::int()), TyAttr::default()),
             &aliases
         ));
         // null <: int?
         assert!(is_subtype_of(
-            &Ty::Primitive(PrimitiveType::Null, TyAttr::default()),
-            &Ty::Optional(
-                Box::new(Ty::Primitive(PrimitiveType::Int, TyAttr::default())),
-                TyAttr::default()
-            ),
+            &Ty::null(),
+            &Ty::Optional(Box::new(Ty::int()), TyAttr::default()),
             &aliases
         ));
         // string NOT <: int?
         assert!(!is_subtype_of(
-            &Ty::Primitive(PrimitiveType::String, TyAttr::default()),
-            &Ty::Optional(
-                Box::new(Ty::Primitive(PrimitiveType::Int, TyAttr::default())),
-                TyAttr::default()
-            ),
+            &Ty::string(),
+            &Ty::Optional(Box::new(Ty::int()), TyAttr::default()),
             &aliases
         ));
     }
@@ -1514,26 +1450,14 @@ mod tests {
         let aliases = HashMap::new();
         // EvolvingList(int) <: List(int)
         assert!(is_subtype_of(
-            &Ty::EvolvingList(
-                Box::new(Ty::Primitive(PrimitiveType::Int, TyAttr::default())),
-                TyAttr::default()
-            ),
-            &Ty::List(
-                Box::new(Ty::Primitive(PrimitiveType::Int, TyAttr::default())),
-                TyAttr::default()
-            ),
+            &Ty::EvolvingList(Box::new(Ty::int()), TyAttr::default()),
+            &Ty::List(Box::new(Ty::int()), TyAttr::default()),
             &aliases
         ));
         // List(int) <: EvolvingList(int)
         assert!(is_subtype_of(
-            &Ty::List(
-                Box::new(Ty::Primitive(PrimitiveType::Int, TyAttr::default())),
-                TyAttr::default()
-            ),
-            &Ty::EvolvingList(
-                Box::new(Ty::Primitive(PrimitiveType::Int, TyAttr::default())),
-                TyAttr::default()
-            ),
+            &Ty::List(Box::new(Ty::int()), TyAttr::default()),
+            &Ty::EvolvingList(Box::new(Ty::int()), TyAttr::default()),
             &aliases
         ));
     }
@@ -1543,26 +1467,14 @@ mod tests {
         let aliases = HashMap::new();
         // EvolvingList(int) <: List(float) (int <: float)
         assert!(is_subtype_of(
-            &Ty::EvolvingList(
-                Box::new(Ty::Primitive(PrimitiveType::Int, TyAttr::default())),
-                TyAttr::default()
-            ),
-            &Ty::List(
-                Box::new(Ty::Primitive(PrimitiveType::Float, TyAttr::default())),
-                TyAttr::default()
-            ),
+            &Ty::EvolvingList(Box::new(Ty::int()), TyAttr::default()),
+            &Ty::List(Box::new(Ty::float()), TyAttr::default()),
             &aliases
         ));
         // EvolvingList(string) NOT <: List(int)
         assert!(!is_subtype_of(
-            &Ty::EvolvingList(
-                Box::new(Ty::Primitive(PrimitiveType::String, TyAttr::default())),
-                TyAttr::default()
-            ),
-            &Ty::List(
-                Box::new(Ty::Primitive(PrimitiveType::Int, TyAttr::default())),
-                TyAttr::default()
-            ),
+            &Ty::EvolvingList(Box::new(Ty::string()), TyAttr::default()),
+            &Ty::List(Box::new(Ty::int()), TyAttr::default()),
             &aliases
         ));
     }
@@ -1578,10 +1490,7 @@ mod tests {
                 }),
                 TyAttr::default()
             ),
-            &Ty::List(
-                Box::new(Ty::Primitive(PrimitiveType::Int, TyAttr::default())),
-                TyAttr::default()
-            ),
+            &Ty::List(Box::new(Ty::int()), TyAttr::default()),
             &aliases
         ));
     }
@@ -1592,13 +1501,13 @@ mod tests {
         // EvolvingMap(string, int) <: Map(string, int)
         assert!(is_subtype_of(
             &Ty::EvolvingMap(
-                Box::new(Ty::Primitive(PrimitiveType::String, TyAttr::default())),
-                Box::new(Ty::Primitive(PrimitiveType::Int, TyAttr::default())),
+                Box::new(Ty::string()),
+                Box::new(Ty::int()),
                 TyAttr::default(),
             ),
             &Ty::Map(
-                Box::new(Ty::Primitive(PrimitiveType::String, TyAttr::default())),
-                Box::new(Ty::Primitive(PrimitiveType::Int, TyAttr::default())),
+                Box::new(Ty::string()),
+                Box::new(Ty::int()),
                 TyAttr::default(),
             ),
             &aliases
@@ -1620,7 +1529,7 @@ mod tests {
                 TyAttr::default()
             ),
             &Ty::Map(
-                Box::new(Ty::Primitive(PrimitiveType::String, TyAttr::default())),
+                Box::new(Ty::string()),
                 Box::new(Ty::BuiltinUnknown {
                     attr: TyAttr::default()
                 }),
@@ -1640,8 +1549,8 @@ mod tests {
                 TyAttr::default()
             ),
             &Ty::Map(
-                Box::new(Ty::Primitive(PrimitiveType::String, TyAttr::default())),
-                Box::new(Ty::Primitive(PrimitiveType::Int, TyAttr::default())),
+                Box::new(Ty::string()),
+                Box::new(Ty::int()),
                 TyAttr::default(),
             ),
             &aliases
@@ -1667,7 +1576,7 @@ mod tests {
                 TyAttr::default(),
             ),
             &Ty::Map(
-                Box::new(Ty::Primitive(PrimitiveType::String, TyAttr::default())),
+                Box::new(Ty::string()),
                 Box::new(Ty::BuiltinUnknown {
                     attr: TyAttr::default()
                 }),
@@ -1691,8 +1600,8 @@ mod tests {
                 TyAttr::default(),
             ),
             &Ty::Map(
-                Box::new(Ty::Primitive(PrimitiveType::String, TyAttr::default())),
-                Box::new(Ty::Primitive(PrimitiveType::String, TyAttr::default())),
+                Box::new(Ty::string()),
+                Box::new(Ty::string()),
                 TyAttr::default(),
             ),
             &aliases
@@ -1705,13 +1614,13 @@ mod tests {
         // map<string, int> <: map<string, float>
         assert!(is_subtype_of(
             &Ty::Map(
-                Box::new(Ty::Primitive(PrimitiveType::String, TyAttr::default())),
-                Box::new(Ty::Primitive(PrimitiveType::Int, TyAttr::default())),
+                Box::new(Ty::string()),
+                Box::new(Ty::int()),
                 TyAttr::default(),
             ),
             &Ty::Map(
-                Box::new(Ty::Primitive(PrimitiveType::String, TyAttr::default())),
-                Box::new(Ty::Primitive(PrimitiveType::Float, TyAttr::default())),
+                Box::new(Ty::string()),
+                Box::new(Ty::float()),
                 TyAttr::default(),
             ),
             &aliases
@@ -1724,8 +1633,8 @@ mod tests {
         // map<string, int> NOT <: map<"name", int> — widening key is not subtyping
         assert!(!is_subtype_of(
             &Ty::Map(
-                Box::new(Ty::Primitive(PrimitiveType::String, TyAttr::default())),
-                Box::new(Ty::Primitive(PrimitiveType::Int, TyAttr::default())),
+                Box::new(Ty::string()),
+                Box::new(Ty::int()),
                 TyAttr::default(),
             ),
             &Ty::Map(
@@ -1734,7 +1643,7 @@ mod tests {
                     Freshness::Fresh,
                     TyAttr::default()
                 )),
-                Box::new(Ty::Primitive(PrimitiveType::Int, TyAttr::default())),
+                Box::new(Ty::int()),
                 TyAttr::default(),
             ),
             &aliases
@@ -1742,13 +1651,13 @@ mod tests {
         // map<string, string> NOT <: map<int, string> — incompatible key types
         assert!(!is_subtype_of(
             &Ty::Map(
-                Box::new(Ty::Primitive(PrimitiveType::String, TyAttr::default())),
-                Box::new(Ty::Primitive(PrimitiveType::String, TyAttr::default())),
+                Box::new(Ty::string()),
+                Box::new(Ty::string()),
                 TyAttr::default(),
             ),
             &Ty::Map(
-                Box::new(Ty::Primitive(PrimitiveType::Int, TyAttr::default())),
-                Box::new(Ty::Primitive(PrimitiveType::String, TyAttr::default())),
+                Box::new(Ty::int()),
+                Box::new(Ty::string()),
                 TyAttr::default(),
             ),
             &aliases
@@ -1797,21 +1706,11 @@ mod tests {
         );
         // Non-empty List passes through
         assert_eq!(
-            Ty::List(
-                Box::new(Ty::Primitive(PrimitiveType::Int, TyAttr::default())),
-                TyAttr::default()
-            )
-            .make_evolving(),
-            Ty::List(
-                Box::new(Ty::Primitive(PrimitiveType::Int, TyAttr::default())),
-                TyAttr::default()
-            )
+            Ty::List(Box::new(Ty::int()), TyAttr::default()).make_evolving(),
+            Ty::List(Box::new(Ty::int()), TyAttr::default())
         );
         // Non-container passes through
-        assert_eq!(
-            Ty::Primitive(PrimitiveType::Int, TyAttr::default()).make_evolving(),
-            Ty::Primitive(PrimitiveType::Int, TyAttr::default())
-        );
+        assert_eq!(Ty::int().make_evolving(), Ty::int());
     }
 
     #[test]
@@ -1827,11 +1726,7 @@ mod tests {
             "_[]"
         );
         assert_eq!(
-            Ty::EvolvingList(
-                Box::new(Ty::Primitive(PrimitiveType::Int, TyAttr::default())),
-                TyAttr::default()
-            )
-            .to_string(),
+            Ty::EvolvingList(Box::new(Ty::int()), TyAttr::default()).to_string(),
             "int[] (evolving)"
         );
         assert_eq!(
@@ -1849,8 +1744,8 @@ mod tests {
         );
         assert_eq!(
             Ty::EvolvingMap(
-                Box::new(Ty::Primitive(PrimitiveType::String, TyAttr::default())),
-                Box::new(Ty::Primitive(PrimitiveType::Int, TyAttr::default())),
+                Box::new(Ty::string()),
+                Box::new(Ty::int()),
                 TyAttr::default()
             )
             .to_string(),
@@ -1871,7 +1766,7 @@ mod tests {
             ],
             TyAttr::default(),
         );
-        let sup = Ty::Primitive(PrimitiveType::Int, TyAttr::default());
+        let sup = Ty::int();
         assert!(is_subtype_of(&sub, &sup, &aliases));
     }
 
@@ -1888,10 +1783,7 @@ mod tests {
             )),
             TyAttr::default(),
         );
-        let sup = Ty::List(
-            Box::new(Ty::Primitive(PrimitiveType::Int, TyAttr::default())),
-            TyAttr::default(),
-        );
+        let sup = Ty::List(Box::new(Ty::int()), TyAttr::default());
         assert!(is_subtype_of(&sub, &sup, &aliases));
     }
 
@@ -1909,7 +1801,7 @@ mod tests {
             ],
             TyAttr::default(),
         );
-        let sup = Ty::Primitive(PrimitiveType::Float, TyAttr::default());
+        let sup = Ty::float();
         assert!(is_subtype_of(&sub, &sup, &aliases));
     }
 
@@ -1917,13 +1809,7 @@ mod tests {
     fn test_typevar_subtype_of_union_containing_same_typevar() {
         let aliases = HashMap::new();
         let t = Ty::TypeVar(Name::new("T"), TyAttr::default());
-        let union = Ty::Union(
-            vec![
-                t.clone(),
-                Ty::Primitive(PrimitiveType::String, TyAttr::default()),
-            ],
-            TyAttr::default(),
-        );
+        let union = Ty::Union(vec![t.clone(), Ty::string()], TyAttr::default());
         // T <: T | String should hold
         assert!(is_subtype_of(&t, &union, &aliases));
     }
@@ -1932,13 +1818,7 @@ mod tests {
     fn test_typevar_not_subtype_of_union_without_same_typevar() {
         let aliases = HashMap::new();
         let t = Ty::TypeVar(Name::new("T"), TyAttr::default());
-        let union = Ty::Union(
-            vec![
-                Ty::Primitive(PrimitiveType::Int, TyAttr::default()),
-                Ty::Primitive(PrimitiveType::String, TyAttr::default()),
-            ],
-            TyAttr::default(),
-        );
+        let union = Ty::Union(vec![Ty::int(), Ty::string()], TyAttr::default());
         // T <: Int | String should NOT hold (T is opaque)
         assert!(!is_subtype_of(&t, &union, &aliases));
     }
@@ -1957,17 +1837,9 @@ mod tests {
         let aliases = HashMap::new();
         let t = Ty::TypeVar(Name::new("T"), TyAttr::default());
         // T <: Int should NOT hold
-        assert!(!is_subtype_of(
-            &t,
-            &Ty::Primitive(PrimitiveType::Int, TyAttr::default()),
-            &aliases
-        ));
+        assert!(!is_subtype_of(&t, &Ty::int(), &aliases));
         // Int <: T should NOT hold
-        assert!(!is_subtype_of(
-            &Ty::Primitive(PrimitiveType::Int, TyAttr::default()),
-            &t,
-            &aliases
-        ));
+        assert!(!is_subtype_of(&Ty::int(), &t, &aliases));
     }
 
     #[test]

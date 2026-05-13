@@ -339,28 +339,22 @@ fn throw_fact_from_expr<'db>(
     body: &ExprBody,
 ) -> Ty {
     match &body.exprs[expr_id] {
-        Expr::Literal(Literal::String(_)) => {
-            Ty::Primitive(PrimitiveType::String, TyAttr::default())
-        }
-        Expr::Literal(Literal::Int(_)) => Ty::Primitive(PrimitiveType::Int, TyAttr::default()),
-        Expr::Literal(Literal::Float(_)) => Ty::Primitive(PrimitiveType::Float, TyAttr::default()),
-        Expr::Literal(Literal::Bool(_)) => Ty::Primitive(PrimitiveType::Bool, TyAttr::default()),
-        Expr::Null => Ty::Primitive(PrimitiveType::Null, TyAttr::default()),
+        Expr::Literal(Literal::String(_)) => Ty::string(),
+        Expr::Literal(Literal::Int(_)) => Ty::int(),
+        Expr::Literal(Literal::Float(_)) => Ty::float(),
+        Expr::Literal(Literal::Bool(_)) => Ty::bool(),
+        Expr::Null => Ty::null(),
         Expr::Path(segments) if !segments.is_empty() => {
             resolve_path_to_ty(db, pkg_items, ns_context, segments)
         }
         Expr::MemberAccess { .. } => expr_to_path(expr_id, body)
             .map(|segments| resolve_path_to_ty(db, pkg_items, ns_context, &segments))
-            .unwrap_or(Ty::Unknown {
-                attr: TyAttr::default(),
-            }),
+            .unwrap_or(Ty::unknown()),
         Expr::Object {
             type_name: Some(path),
             ..
         } => resolve_path_to_ty(db, pkg_items, ns_context, path.segments()),
-        _ => Ty::Unknown {
-            attr: TyAttr::default(),
-        },
+        _ => Ty::unknown(),
     }
 }
 
@@ -445,15 +439,11 @@ fn resolve_path_to_ty<'db>(
             Definition::TypeAlias(_) => {
                 Ty::TypeAlias(qualify_def(db, def, name), TyAttr::default())
             }
-            _ => Ty::Unknown {
-                attr: TyAttr::default(),
-            },
+            _ => Ty::unknown(),
         };
     }
 
-    Ty::Unknown {
-        attr: TyAttr::default(),
-    }
+    Ty::unknown()
 }
 
 fn collect_catch_binding_names(body: &ExprBody) -> HashSet<&str> {
@@ -495,7 +485,7 @@ fn collect_leaf_types(ty: &Ty, out: &mut BTreeSet<Ty>) {
         // Compound types: decompose
         Ty::Optional(inner, _) => {
             collect_leaf_types(inner, out);
-            out.insert(Ty::Primitive(PrimitiveType::Null, TyAttr::default()));
+            out.insert(Ty::null());
         }
         Ty::Union(members, _) => {
             for member in members {

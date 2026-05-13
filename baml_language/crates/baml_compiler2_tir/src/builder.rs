@@ -792,9 +792,7 @@ impl<'db> TypeInferenceBuilder<'db> {
         self.locals.insert(
             name,
             LocalBinding {
-                current_ty: Ty::Unknown {
-                    attr: TyAttr::default(),
-                },
+                current_ty: Ty::unknown(),
                 declared_ty: None,
                 pattern: None,
             },
@@ -841,13 +839,7 @@ impl<'db> TypeInferenceBuilder<'db> {
     fn matrix_normalize_scrut(&self, ty: &Ty) -> Ty {
         let expanded = self.expand_alias_chains(ty.clone());
         match expanded {
-            Ty::Optional(inner, _) => Ty::Union(
-                vec![
-                    *inner,
-                    Ty::Primitive(PrimitiveType::Null, TyAttr::default()),
-                ],
-                TyAttr::default(),
-            ),
+            Ty::Optional(inner, _) => Ty::Union(vec![*inner, Ty::null()], TyAttr::default()),
             Ty::Union(members, attr) => {
                 let mut flat: Vec<Ty> = Vec::with_capacity(members.len());
                 let mut has_null = false;
@@ -864,7 +856,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                     }
                 }
                 if has_null {
-                    flat.push(Ty::Primitive(PrimitiveType::Null, TyAttr::default()));
+                    flat.push(Ty::null());
                 }
                 Ty::Union(flat, attr)
             }
@@ -1053,9 +1045,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                 .expressions
                 .get(&callee_expr_id)
                 .cloned()
-                .unwrap_or(Ty::Unknown {
-                    attr: TyAttr::default(),
-                });
+                .unwrap_or(Ty::unknown());
             let typed_callee = if unwrap_optional_callee {
                 self.analyze_optional_base(&callee_ty).inner
             } else {
@@ -1625,15 +1615,12 @@ impl<'db> TypeInferenceBuilder<'db> {
                 continue;
             }
 
-            let expected_ty =
-                param_types
-                    .get(index)
-                    .map(|(_, ty)| ty.clone())
-                    .unwrap_or(Ty::Unknown {
-                        attr: TyAttr::default(),
-                    });
+            let expected_ty = param_types
+                .get(index)
+                .map(|(_, ty)| ty.clone())
+                .unwrap_or(Ty::unknown());
             let got_ty = self.infer_expr(default_expr, &defaults.exprs);
-            if !matches!(expected_ty, Ty::Unknown { .. } | Ty::Error { .. })
+            if !Self::is_unknown_or_error(&expected_ty)
                 && !self.argument_matches_expected(&got_ty, &expected_ty)
             {
                 self.report_at_span(
@@ -2166,9 +2153,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                 // Only run Phase 0/1a/1b when we don't have explicit type-arg bindings.
                 let run_inference_phases = bindings.is_empty();
 
-                let phase0_expected = if is_optional_call
-                    && !matches!(expected, Ty::Unknown { .. } | Ty::Error { .. })
-                {
+                let phase0_expected = if is_optional_call && !Self::is_unknown_or_error(expected) {
                     let ret_info = self.analyze_optional_base(ret);
                     let expected_info = self.analyze_optional_base(expected);
                     if ret_info.is_nullable() {
@@ -2187,7 +2172,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                 if run_inference_phases {
                     if let Some(phase0_expected) = phase0_expected.as_ref() {
                         if crate::generics::contains_typevar(ret)
-                            && !matches!(phase0_expected, Ty::Unknown { .. } | Ty::Error { .. })
+                            && !Self::is_unknown_or_error(phase0_expected)
                         {
                             crate::generics::infer_bindings(ret, phase0_expected, &mut bindings);
                         }
@@ -2269,7 +2254,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                         continue;
                     }
 
-                    if matches!(expected_arg_ty, Ty::Unknown { .. } | Ty::Error { .. })
+                    if Self::is_unknown_or_error(&expected_arg_ty)
                         || crate::generics::contains_typevar(&expected_arg_ty)
                     {
                         continue;
@@ -2311,9 +2296,7 @@ impl<'db> TypeInferenceBuilder<'db> {
             Ty::Unknown { .. } | Ty::Error { .. } => {
                 self.infer_args_for_recovery(args, body);
                 CheckedCallInner {
-                    result: Ty::Unknown {
-                        attr: TyAttr::default(),
-                    },
+                    result: Ty::unknown(),
                     bindings_from_inference: false,
                 }
             }
@@ -2382,9 +2365,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                         );
                         self.infer_args_for_recovery(args, body);
                         return CheckedCallInner {
-                            result: Ty::Unknown {
-                                attr: TyAttr::default(),
-                            },
+                            result: Ty::unknown(),
                             bindings_from_inference: false,
                         };
                     }
@@ -2444,9 +2425,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                 );
                 self.infer_args_for_recovery(args, body);
                 CheckedCallInner {
-                    result: Ty::Unknown {
-                        attr: TyAttr::default(),
-                    },
+                    result: Ty::unknown(),
                     bindings_from_inference: false,
                 }
             }
@@ -2459,9 +2438,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                 );
                 self.infer_args_for_recovery(args, body);
                 CheckedCallInner {
-                    result: Ty::Unknown {
-                        attr: TyAttr::default(),
-                    },
+                    result: Ty::unknown(),
                     bindings_from_inference: false,
                 }
             }
@@ -2469,9 +2446,7 @@ impl<'db> TypeInferenceBuilder<'db> {
     }
 
     fn report_result_type_mismatch(&mut self, expr_id: ExprId, got: &Ty, expected: &Ty) {
-        if !matches!(expected, Ty::Unknown { .. } | Ty::Error { .. })
-            && !self.is_subtype(got, expected)
-        {
+        if !Self::is_unknown_or_error(expected) && !self.is_subtype(got, expected) {
             self.context.report(
                 TirTypeError::TypeMismatch {
                     expected: expected.clone(),
@@ -2511,7 +2486,7 @@ impl<'db> TypeInferenceBuilder<'db> {
 
         if callee_info.is_null_only() {
             self.infer_args_for_recovery(args, body);
-            let ty = Ty::Primitive(PrimitiveType::Null, TyAttr::default());
+            let ty = Ty::null();
             self.report_result_type_mismatch(expr_id, &ty, expected);
             self.record_expr_type(expr_id, ty.clone());
             return ty;
@@ -2537,10 +2512,8 @@ impl<'db> TypeInferenceBuilder<'db> {
         let expr = &body.exprs[expr_id];
         let ty = match expr {
             Expr::Literal(lit) => Self::infer_literal(lit),
-            Expr::ByteStringLiteral(_) => {
-                Ty::Primitive(PrimitiveType::Uint8Array, TyAttr::default())
-            }
-            Expr::Null => Ty::Primitive(PrimitiveType::Null, TyAttr::default()),
+            Expr::ByteStringLiteral(_) => Ty::uint8_array(),
+            Expr::Null => Ty::null(),
             Expr::Path(segments) => self.infer_path(segments.as_slice(), body, expr_id),
             Expr::If {
                 condition,
@@ -2583,13 +2556,7 @@ impl<'db> TypeInferenceBuilder<'db> {
             Expr::Call { .. } => {
                 // Delegate to check_expr with Ty::Unknown so the generic
                 // inference logic in check_expr handles all call expressions.
-                self.check_expr(
-                    expr_id,
-                    body,
-                    &Ty::Unknown {
-                        attr: TyAttr::default(),
-                    },
-                )
+                self.check_expr(expr_id, body, &Ty::unknown())
             }
             Expr::Block { stmts, tail_expr } => {
                 let snapshot = self.snapshot_scoped_locals();
@@ -2657,10 +2624,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                     // itself) with its own companion class. Treat it like any other
                     // primitive — do NOT require `?.` chaining for direct method calls.
                     let is_pure_null = matches!(base_ty, Ty::Primitive(PrimitiveType::Null, _));
-                    if inner != base_ty
-                        && !is_pure_null
-                        && !matches!(base_ty, Ty::Unknown { .. } | Ty::Error { .. })
-                    {
+                    if inner != base_ty && !is_pure_null && !Self::is_unknown_or_error(&base_ty) {
                         if self.in_optional_chain > 0 {
                             // Inside an OptionalChain: auto-unwrap nullable base,
                             // resolve the member, and re-wrap in Optional.
@@ -2696,9 +2660,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                 let base_ty = self.infer_expr(*base, body);
                 let base_info = self.analyze_optional_base(&base_ty);
                 // E2: warn if base is not nullable (?.  is unnecessary)
-                if !base_info.is_nullable()
-                    && !matches!(base_ty, Ty::Unknown { .. } | Ty::Error { .. })
-                {
+                if !base_info.is_nullable() && !Self::is_unknown_or_error(&base_ty) {
                     let base_text = body.display_expr(*base);
                     self.context.report_simple(
                         TirTypeError::UnnecessaryOptionalChaining {
@@ -2710,7 +2672,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                 }
                 if base_info.is_null_only() {
                     // Base is just null — result is null
-                    Ty::Primitive(PrimitiveType::Null, TyAttr::default())
+                    Ty::null()
                 } else {
                     // OptionalMemberAccess always has a value base → bound = true.
                     let member_ty = self.resolve_member(&base_info.inner, member, expr_id, true);
@@ -2743,9 +2705,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                     baml_compiler2_ast::BinaryOp::NullCoalesce => {
                         // E3: LHS is non-nullable — ?? is unnecessary
                         let inner_lhs = crate::narrowing::remove_null(&lhs_ty);
-                        if inner_lhs == lhs_ty
-                            && !matches!(lhs_ty, Ty::Unknown { .. } | Ty::Error { .. })
-                        {
+                        if inner_lhs == lhs_ty && !Self::is_unknown_or_error(&lhs_ty) {
                             let lhs_text = body.display_expr(*lhs);
                             let expr_text = body.display_expr(expr_id);
                             self.context.report_simple(
@@ -2768,9 +2728,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                     baml_compiler2_ast::BinaryOp::Or => {
                         // W1: LHS is nullable — suggest ?? instead of ||
                         let inner_lhs = crate::narrowing::remove_null(&lhs_ty);
-                        if inner_lhs != lhs_ty
-                            && !matches!(lhs_ty, Ty::Unknown { .. } | Ty::Error { .. })
-                        {
+                        if inner_lhs != lhs_ty && !Self::is_unknown_or_error(&lhs_ty) {
                             let lhs_text = body.display_expr(*lhs);
                             let rhs_text = body.display_expr(*rhs);
                             self.context.report_warning_simple(
@@ -2860,43 +2818,36 @@ impl<'db> TypeInferenceBuilder<'db> {
                                 })
                         }
                     })
-                    .unwrap_or(Ty::Unknown {
-                        attr: TyAttr::default(),
-                    })
+                    .unwrap_or(Ty::unknown())
             }
             Expr::Index { base, index } => {
                 let base_ty = self.infer_expr(*base, body);
                 self.infer_expr(*index, body);
                 let inner = crate::narrowing::remove_null(&base_ty);
-                let (resolve_ty, rewrap) = if inner != base_ty
-                    && !matches!(base_ty, Ty::Unknown { attr: _ } | Ty::Error { attr: _ })
-                {
-                    if self.in_optional_chain == 0 {
-                        // Outside any chain: indexing a nullable type is an error.
-                        let base_text = body.display_expr(*base);
-                        let expr_text = body.display_expr(expr_id);
-                        self.context.report_simple(
-                            TirTypeError::NullableMemberAccess {
-                                base: base_text,
-                                member: "[...]".to_string(),
-                                expr: expr_text,
-                            },
-                            expr_id,
-                        );
-                    }
-                    (inner, true)
-                } else {
-                    (base_ty, false)
-                };
+                let (resolve_ty, rewrap) =
+                    if inner != base_ty && !Self::is_unknown_or_error(&base_ty) {
+                        if self.in_optional_chain == 0 {
+                            // Outside any chain: indexing a nullable type is an error.
+                            let base_text = body.display_expr(*base);
+                            let expr_text = body.display_expr(expr_id);
+                            self.context.report_simple(
+                                TirTypeError::NullableMemberAccess {
+                                    base: base_text,
+                                    member: "[...]".to_string(),
+                                    expr: expr_text,
+                                },
+                                expr_id,
+                            );
+                        }
+                        (inner, true)
+                    } else {
+                        (base_ty, false)
+                    };
                 let elem_ty = match resolve_ty {
                     Ty::List(elem_ty, _) | Ty::EvolvingList(elem_ty, _) => *elem_ty,
                     Ty::Map(_, val_ty, _) | Ty::EvolvingMap(_, val_ty, _) => *val_ty,
-                    Ty::Primitive(PrimitiveType::Uint8Array, _) => {
-                        Ty::Primitive(PrimitiveType::Int, TyAttr::default())
-                    }
-                    Ty::Unknown { attr: _ } | Ty::Error { attr: _ } => Ty::Unknown {
-                        attr: TyAttr::default(),
-                    },
+                    Ty::Primitive(PrimitiveType::Uint8Array, _) => Ty::int(),
+                    Ty::Unknown { attr: _ } | Ty::Error { attr: _ } => Ty::unknown(),
                     _ => {
                         self.context.report_simple(
                             TirTypeError::NotIndexable {
@@ -2904,9 +2855,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                             },
                             expr_id,
                         );
-                        Ty::Unknown {
-                            attr: TyAttr::default(),
-                        }
+                        Ty::unknown()
                     }
                 };
                 if rewrap {
@@ -2921,9 +2870,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                 self.infer_expr(*index, body);
                 let base_info = self.analyze_optional_base(&base_ty);
                 // E2: warn if base is not nullable
-                if !base_info.is_nullable()
-                    && !matches!(base_ty, Ty::Unknown { .. } | Ty::Error { .. })
-                {
+                if !base_info.is_nullable() && !Self::is_unknown_or_error(&base_ty) {
                     let base_text = body.display_expr(*base);
                     let expr_text = body.display_expr(expr_id);
                     self.context.report_simple(
@@ -2935,7 +2882,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                     );
                 }
                 if base_info.is_null_only() {
-                    Ty::Primitive(PrimitiveType::Null, TyAttr::default())
+                    Ty::null()
                 } else {
                     let elem_ty = match &base_info.inner {
                         Ty::List(elem_ty, _) | Ty::EvolvingList(elem_ty, _) => {
@@ -2944,9 +2891,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                         Ty::Map(_, val_ty, _) | Ty::EvolvingMap(_, val_ty, _) => {
                             val_ty.as_ref().clone()
                         }
-                        Ty::Unknown { .. } | Ty::Error { .. } => Ty::Unknown {
-                            attr: TyAttr::default(),
-                        },
+                        Ty::Unknown { .. } | Ty::Error { .. } => Ty::unknown(),
                         _ => {
                             self.context.report_simple(
                                 TirTypeError::NotIndexable {
@@ -2954,9 +2899,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                                 },
                                 expr_id,
                             );
-                            Ty::Unknown {
-                                attr: TyAttr::default(),
-                            }
+                            Ty::unknown()
                         }
                     };
                     Self::make_optional(elem_ty)
@@ -2967,13 +2910,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                 // should still run the shared call checker so argument type
                 // validation, generic inference, and higher-order callable
                 // checks happen even when no contextual expected type exists.
-                self.check_expr(
-                    expr_id,
-                    body,
-                    &Ty::Unknown {
-                        attr: TyAttr::default(),
-                    },
-                )
+                self.check_expr(expr_id, body, &Ty::unknown())
             }
             Expr::OptionalChain { expr } => {
                 // Transparent wrapper — type is the same as the inner expression's type.
@@ -3008,9 +2945,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                                 },
                                 expr_id,
                             );
-                            Ty::Unknown {
-                                attr: TyAttr::default(),
-                            }
+                            Ty::unknown()
                         }
                     };
                     param_tys.push(FunctionParamTy::required(
@@ -3052,9 +2987,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                 }
                 result
             }
-            Expr::Missing => Ty::Unknown {
-                attr: TyAttr::default(),
-            },
+            Expr::Missing => Ty::unknown(),
         };
         self.record_expr_type(expr_id, ty.clone());
         ty
@@ -3335,7 +3268,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                 let callee_ty = self.infer_expr(*callee, body);
 
                 if !self.analyze_optional_base(&callee_ty).is_nullable()
-                    && !matches!(&callee_ty, Ty::Unknown { .. } | Ty::Error { .. })
+                    && !Self::is_unknown_or_error(&callee_ty)
                 {
                     let callee_text = body.display_expr(*callee);
                     let expr_text = body.display_expr(expr_id);
@@ -3400,9 +3333,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                             let expected_param_ty = expected_params
                                 .get(i)
                                 .map(|param| param.ty.clone())
-                                .unwrap_or(Ty::Unknown {
-                                    attr: TyAttr::default(),
-                                });
+                                .unwrap_or(Ty::unknown());
 
                             let param_ty = match &param.type_expr {
                                 Some(te) => {
@@ -3681,9 +3612,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                     _ => {
                         self.context
                             .report_simple(TirTypeError::NotIterable { ty: coll_ty }, *collection);
-                        Ty::Unknown {
-                            attr: TyAttr::default(),
-                        }
+                        Ty::unknown()
                     }
                 };
 
@@ -3748,8 +3677,8 @@ impl<'db> TypeInferenceBuilder<'db> {
                 let declared_ty = self.get_declared_type(*target, body);
                 let value_ty = self.infer_expr(*value, body);
                 if let Some(ref decl_ty) = declared_ty {
-                    if !matches!(decl_ty, Ty::Unknown { .. } | Ty::Error { .. })
-                        && !matches!(value_ty, Ty::Unknown { .. } | Ty::Error { .. })
+                    if !Self::is_unknown_or_error(decl_ty)
+                        && !Self::is_unknown_or_error(&value_ty)
                         && !self.is_subtype(&value_ty, decl_ty)
                     {
                         self.context.report(
@@ -4094,7 +4023,7 @@ impl<'db> TypeInferenceBuilder<'db> {
         self.finalize_pattern_lowering(pattern_id, &result, None, None, &scrutinee_ty);
         self.restore_scoped_locals(&snapshot);
 
-        Ty::Primitive(PrimitiveType::Bool, TyAttr::default())
+        Ty::bool()
     }
 
     fn infer_catch_expr(
@@ -4117,9 +4046,7 @@ impl<'db> TypeInferenceBuilder<'db> {
             // Compute the clause-level binding type from the current residual throw set.
             // This is the type of the error variable (e.g. `e` in `catch (e)`).
             let clause_binding_ty = if residual.is_empty() {
-                Ty::Unknown {
-                    attr: TyAttr::default(),
-                }
+                Ty::unknown()
             } else {
                 Self::facts_to_ty(&residual)
             };
@@ -4156,9 +4083,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                             TyAttr::default(),
                         )
                     })
-                    .unwrap_or(Ty::Unknown {
-                        attr: TyAttr::default(),
-                    });
+                    .unwrap_or(Ty::unknown());
                 // Register the stack-trace name through declare_scoped_local
                 // so name resolution finds it AND so the binding is unwound
                 // by the matching restore_scoped_locals at the end of the
@@ -4387,9 +4312,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                     fallback,
                 );
             }
-            return Ty::Unknown {
-                attr: TyAttr::default(),
-            };
+            return Ty::unknown();
         }
 
         if let Some((_source, ty @ Ty::Class(..))) =
@@ -4407,9 +4330,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                 fallback,
             );
         }
-        Ty::Unknown {
-            attr: TyAttr::default(),
-        }
+        Ty::unknown()
     }
 
     fn class_pattern_missing_generic_args(&self, class_ty: &Ty, generic_args: &[TypeExpr]) -> bool {
@@ -4441,6 +4362,14 @@ impl<'db> TypeInferenceBuilder<'db> {
                 Ty::Unknown { .. } | Ty::BuiltinUnknown { .. } | Ty::Error { .. }
             )
         })
+    }
+
+    /// Shallow check for the two recovery sentinels used to suppress cascading
+    /// diagnostics: `Ty::Unknown` (inference gave up) and `Ty::Error` (a prior
+    /// diagnostic already fired). Does not recurse — use
+    /// [`Self::ty_contains_recovery_unknown`] for the structural form.
+    fn is_unknown_or_error(ty: &Ty) -> bool {
+        matches!(ty, Ty::Unknown { .. } | Ty::Error { .. })
     }
 
     fn ty_contains_unfilled_generic_class(ty: &Ty) -> bool {
@@ -4498,10 +4427,10 @@ impl<'db> TypeInferenceBuilder<'db> {
     }
 
     fn intersect_pattern_flow_types(&self, incoming: &Ty, constraint: &Ty) -> Ty {
-        if matches!(incoming, Ty::Unknown { .. } | Ty::Error { .. }) {
+        if Self::is_unknown_or_error(incoming) {
             return constraint.clone();
         }
-        if matches!(constraint, Ty::Unknown { .. } | Ty::Error { .. }) {
+        if Self::is_unknown_or_error(constraint) {
             return incoming.clone();
         }
         self.intersect_types(incoming, constraint)
@@ -4943,9 +4872,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                     .expressions
                     .get(&arg_expr_id)
                     .cloned()
-                    .unwrap_or(Ty::Unknown {
-                        attr: TyAttr::default(),
-                    });
+                    .unwrap_or(Ty::unknown());
                 crate::generics::infer_bindings_allow_typevars(&param.ty, &arg_ty, &mut bindings);
             }
         } else {
@@ -4954,9 +4881,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                     .expressions
                     .get(arg_expr_id)
                     .cloned()
-                    .unwrap_or(Ty::Unknown {
-                        attr: TyAttr::default(),
-                    });
+                    .unwrap_or(Ty::unknown());
                 crate::generics::infer_bindings_allow_typevars(&param.ty, &arg_ty, &mut bindings);
             }
         }
@@ -5138,9 +5063,7 @@ impl<'db> TypeInferenceBuilder<'db> {
     }
 
     fn collect_throw_facts_from_value(&self, value_expr_id: ExprId, out: &mut BTreeSet<Ty>) {
-        let unknown_ty = Ty::Unknown {
-            attr: TyAttr::default(),
-        };
+        let unknown_ty = Ty::unknown();
         let thrown_ty = self.expressions.get(&value_expr_id).unwrap_or(&unknown_ty);
         out.extend(crate::throw_inference::flatten_ty_to_facts(thrown_ty));
     }
@@ -5306,14 +5229,10 @@ impl<'db> TypeInferenceBuilder<'db> {
                         expr_id,
                     );
                 }
-                Ty::Unknown {
-                    attr: TyAttr::default(),
-                }
+                Ty::unknown()
             }
         } else {
-            Ty::Unknown {
-                attr: TyAttr::default(),
-            }
+            Ty::unknown()
         }
     }
 
@@ -5331,9 +5250,7 @@ impl<'db> TypeInferenceBuilder<'db> {
     ) -> Ty {
         let root_ty = self.infer_single_name(&segments[0]);
         if matches!(root_ty, Ty::Unknown { .. }) {
-            return Ty::Unknown {
-                attr: TyAttr::default(),
-            };
+            return Ty::unknown();
         }
 
         // Record the root segment's TIR type for MIR field-chain lowering.
@@ -5361,9 +5278,8 @@ impl<'db> TypeInferenceBuilder<'db> {
             // class. Calling methods on it directly (e.g. `n.to_json()`) is valid
             // — do NOT require `?.` chaining.
             let is_pure_null = matches!(current_ty, Ty::Primitive(PrimitiveType::Null, _));
-            let is_nullable = inner != current_ty
-                && !is_pure_null
-                && !matches!(current_ty, Ty::Unknown { .. } | Ty::Error { .. });
+            let is_nullable =
+                inner != current_ty && !is_pure_null && !Self::is_unknown_or_error(&current_ty);
             // Use `current_ty` for dispatch when the base is Primitive(Null) (or
             // any non-nullable type): `inner` would be `Never` for Null, which has
             // no members.
@@ -5455,9 +5371,7 @@ impl<'db> TypeInferenceBuilder<'db> {
     fn infer_multi_segment_path(&mut self, segments: &[Name], expr_id: ExprId) -> Ty {
         let first = &segments[0];
         if self.locals.contains_key(first) {
-            return Ty::Unknown {
-                attr: TyAttr::default(),
-            };
+            return Ty::unknown();
         }
 
         let db = self.context.db();
@@ -5472,9 +5386,7 @@ impl<'db> TypeInferenceBuilder<'db> {
             if let Some(items) = self.res_ctx.items_for_package(db, &pkg_name) {
                 (items, segments[1..].to_vec())
             } else {
-                return Ty::Unknown {
-                    attr: TyAttr::default(),
-                };
+                return Ty::unknown();
             };
 
         match self.resolve_package_item(pkg_items, &item_path, expr_id) {
@@ -5534,9 +5446,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                         );
                     }
                 }
-                Ty::Unknown {
-                    attr: TyAttr::default(),
-                }
+                Ty::unknown()
             }
         }
     }
@@ -5612,9 +5522,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                                 &mut diags,
                             )
                         })
-                        .unwrap_or(Ty::Unknown {
-                            attr: TyAttr::default(),
-                        }),
+                        .unwrap_or(Ty::unknown()),
                 ),
                 throws: Box::new(crate::callable::callable_throws(db, func_loc).clone()),
                 attr: TyAttr::default(),
@@ -5771,17 +5679,13 @@ impl<'db> TypeInferenceBuilder<'db> {
                                         &mut diags,
                                     )
                                 })
-                                .unwrap_or(Ty::Unknown {
-                                    attr: TyAttr::default(),
-                                }),
+                                .unwrap_or(Ty::unknown()),
                         ),
                         throws: Box::new(crate::callable::callable_throws(db, func_loc).clone()),
                         attr: TyAttr::default(),
                     }
                 }
-                _ => Ty::Unknown {
-                    attr: TyAttr::default(),
-                },
+                _ => Ty::unknown(),
             }
         } else if let Some(def) = self.package_items.lookup_type(&self.ns_context, name) {
             let db = self.context.db();
@@ -5799,14 +5703,10 @@ impl<'db> TypeInferenceBuilder<'db> {
                     crate::lower_type_expr::qualify_def(db, def, name),
                     TyAttr::default(),
                 ),
-                _ => Ty::Unknown {
-                    attr: TyAttr::default(),
-                },
+                _ => Ty::unknown(),
             }
         } else {
-            Ty::Unknown {
-                attr: TyAttr::default(),
-            }
+            Ty::unknown()
         }
     }
 
@@ -5900,9 +5800,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                     at,
                     related,
                 );
-                Ty::Unknown {
-                    attr: TyAttr::default(),
-                }
+                Ty::unknown()
             }
             Ty::Enum(enum_name, _) => {
                 // `to_json` on an enum: returns the variant name as a JSON string.
@@ -5958,9 +5856,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                     at,
                     related,
                 );
-                Ty::Unknown {
-                    attr: TyAttr::default(),
-                }
+                Ty::unknown()
             }
             Ty::List(element_ty, _) => {
                 // Bridge: int[] → Array<int> — resolve via builtin Array class.
@@ -6092,9 +5988,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                             );
                         }
                     }
-                    Ty::Unknown {
-                        attr: TyAttr::default(),
-                    }
+                    Ty::unknown()
                 }
             }
             Ty::TypeAlias(_, _) => {
@@ -6106,9 +6000,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                 // resolves), fall through to `Unknown`.
                 let expanded = self.expand_alias_chains(base_ty.clone());
                 if matches!(expanded, Ty::TypeAlias(_, _)) {
-                    Ty::Unknown {
-                        attr: TyAttr::default(),
-                    }
+                    Ty::unknown()
                 } else {
                     self.resolve_member(&expanded, member, at, bound)
                 }
@@ -6116,9 +6008,7 @@ impl<'db> TypeInferenceBuilder<'db> {
             Ty::Unknown { .. } => {
                 // Base type unknown — can't resolve member, but don't emit error
                 // (the base type error was already reported upstream)
-                Ty::Unknown {
-                    attr: TyAttr::default(),
-                }
+                Ty::unknown()
             }
             _ => {
                 // Other types (other primitives, etc.) — no members
@@ -6129,9 +6019,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                     },
                     at,
                 );
-                Ty::Unknown {
-                    attr: TyAttr::default(),
-                }
+                Ty::unknown()
             }
         }
     }
@@ -6181,9 +6069,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                     seg_idx,
                     related,
                 );
-                Ty::Unknown {
-                    attr: TyAttr::default(),
-                }
+                Ty::unknown()
             }
             Ty::Enum(enum_name, _) => {
                 // `to_json` on an enum (path-segment form): same as the
@@ -6227,9 +6113,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                     seg_idx,
                     related,
                 );
-                Ty::Unknown {
-                    attr: TyAttr::default(),
-                }
+                Ty::unknown()
             }
             Ty::Union(members, _) => {
                 // For union types, try to resolve the member on each constituent.
@@ -6259,16 +6143,12 @@ impl<'db> TypeInferenceBuilder<'db> {
                             );
                         }
                     }
-                    Ty::Unknown {
-                        attr: TyAttr::default(),
-                    }
+                    Ty::unknown()
                 }
             }
             Ty::Unknown { .. } => {
                 // Base type unknown — don't emit another error.
-                Ty::Unknown {
-                    attr: TyAttr::default(),
-                }
+                Ty::unknown()
             }
             _ => {
                 // For List, Map, String, primitives, etc. — fall through
@@ -6369,9 +6249,7 @@ impl<'db> TypeInferenceBuilder<'db> {
             }
             Ty::Unknown { .. } => {
                 // Unknown propagates — treat as if the field exists with Unknown type
-                Some(Ty::Unknown {
-                    attr: TyAttr::default(),
-                })
+                Some(Ty::unknown())
             }
             _ => None,
         }
@@ -6438,9 +6316,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                         }
                         ty
                     })
-                    .unwrap_or(Ty::Unknown {
-                        attr: TyAttr::default(),
-                    });
+                    .unwrap_or(Ty::unknown());
                 result.insert(field.name.clone(), field_ty);
             }
         }
@@ -6473,9 +6349,7 @@ impl<'db> TypeInferenceBuilder<'db> {
             .fields
             .iter()
             .map(|f| {
-                let ty = by_name.get(&f.name).cloned().unwrap_or(Ty::Unknown {
-                    attr: TyAttr::default(),
-                });
+                let ty = by_name.get(&f.name).cloned().unwrap_or(Ty::unknown());
                 (f.name.clone(), ty)
             })
             .collect()
@@ -6710,9 +6584,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                                     )
                                 }
                             })
-                            .unwrap_or(Ty::Unknown {
-                                attr: TyAttr::default(),
-                            }),
+                            .unwrap_or(Ty::unknown()),
                     ),
                     throws: Box::new(if bindings.is_empty() {
                         callable_throws
@@ -6833,9 +6705,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                     },
                     at,
                 );
-                Ty::Unknown {
-                    attr: TyAttr::default(),
-                }
+                Ty::unknown()
             })
     }
 
@@ -7030,9 +6900,7 @@ impl<'db> TypeInferenceBuilder<'db> {
                             &mut diags,
                         )
                     })
-                    .unwrap_or(Ty::Unknown {
-                        attr: TyAttr::default(),
-                    });
+                    .unwrap_or(Ty::unknown());
                 drop(diags);
                 return Some(BuiltinResolution::Field(field_ty));
             }
@@ -7181,20 +7049,14 @@ impl<'db> TypeInferenceBuilder<'db> {
                 // instead of a dynamic map lookup.
                 let effective_elem = match &effective_local_ty {
                     Ty::EvolvingList(e, _) | Ty::List(e, _) => e.as_ref().clone(),
-                    _ => Ty::Unknown {
-                        attr: TyAttr::default(),
-                    },
+                    _ => Ty::unknown(),
                 };
                 let method_ty = self
                     .resolve_builtin_member(&["Array"], &[effective_elem], &method_name, callee_id)
-                    .unwrap_or(Ty::Unknown {
-                        attr: TyAttr::default(),
-                    });
+                    .unwrap_or(Ty::unknown());
                 let result = match &method_ty {
                     Ty::Function { ret, .. } => ret.as_ref().clone(),
-                    _ => Ty::Unknown {
-                        attr: TyAttr::default(),
-                    },
+                    _ => Ty::unknown(),
                 };
                 let callee_expr_ty = match &body.exprs[callee_id] {
                     Expr::OptionalMemberAccess { .. } => Self::make_optional(method_ty),
@@ -7490,17 +7352,17 @@ impl<'db> TypeInferenceBuilder<'db> {
             | BinaryOp::Lt
             | BinaryOp::Le
             | BinaryOp::Gt
-            | BinaryOp::Ge => Ty::Primitive(PrimitiveType::Bool, TyAttr::default()),
+            | BinaryOp::Ge => Ty::bool(),
 
             // Logical → bool
-            BinaryOp::And | BinaryOp::Or => Ty::Primitive(PrimitiveType::Bool, TyAttr::default()),
+            BinaryOp::And | BinaryOp::Or => Ty::bool(),
 
             // Arithmetic: result type depends on operands
             BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod => {
                 let result = Self::infer_arithmetic(op, lhs, rhs);
                 if matches!(result, Ty::Unknown { .. })
-                    && !matches!(lhs, Ty::Unknown { .. } | Ty::Error { .. })
-                    && !matches!(rhs, Ty::Unknown { .. } | Ty::Error { .. })
+                    && !Self::is_unknown_or_error(lhs)
+                    && !Self::is_unknown_or_error(rhs)
                 {
                     self.context.report_simple(
                         TirTypeError::InvalidBinaryOp {
@@ -7519,7 +7381,7 @@ impl<'db> TypeInferenceBuilder<'db> {
             | BinaryOp::BitOr
             | BinaryOp::BitXor
             | BinaryOp::Shl
-            | BinaryOp::Shr => Ty::Primitive(PrimitiveType::Int, TyAttr::default()),
+            | BinaryOp::Shr => Ty::int(),
 
             // Null coalescing: a ?? b
             // If a: T?, result is T | typeof(b).
@@ -7575,25 +7437,17 @@ impl<'db> TypeInferenceBuilder<'db> {
         }
 
         match (base_ty(lhs), base_ty(rhs)) {
-            (Some(PrimitiveType::Float), _) | (_, Some(PrimitiveType::Float)) => {
-                Ty::Primitive(PrimitiveType::Float, TyAttr::default())
-            }
-            (Some(PrimitiveType::Int), Some(PrimitiveType::Int)) => {
-                Ty::Primitive(PrimitiveType::Int, TyAttr::default())
-            }
+            (Some(PrimitiveType::Float), _) | (_, Some(PrimitiveType::Float)) => Ty::float(),
+            (Some(PrimitiveType::Int), Some(PrimitiveType::Int)) => Ty::int(),
             (Some(PrimitiveType::String), _) | (_, Some(PrimitiveType::String)) => {
                 // String concatenation only for Add
                 if matches!(op, baml_compiler2_ast::BinaryOp::Add) {
-                    Ty::Primitive(PrimitiveType::String, TyAttr::default())
+                    Ty::string()
                 } else {
-                    Ty::Unknown {
-                        attr: TyAttr::default(),
-                    }
+                    Ty::unknown()
                 }
             }
-            _ => Ty::Unknown {
-                attr: TyAttr::default(),
-            },
+            _ => Ty::unknown(),
         }
     }
 
@@ -7929,9 +7783,7 @@ impl<'db> TypeInferenceBuilder<'db> {
         // Get the lambda's ExprBody
         let Some(FunctionBodyDef::Expr(lambda_body, lambda_source_map)) = &func_def.body else {
             return (
-                Ty::Unknown {
-                    attr: TyAttr::default(),
-                },
+                Ty::unknown(),
                 FxHashMap::default(),
                 None,
                 Ty::Never {
@@ -8494,13 +8346,7 @@ impl TypeInferenceBuilder<'_> {
         // sibling wildcard via the same `NonExhaustive`-vs-concrete-ctor
         // mechanism it uses for `int` literals.
         if matches!(scrut_ty, Ty::Unknown { .. } | Ty::BuiltinUnknown { .. }) {
-            let natural = self.pattern_natural_type(
-                pat_id,
-                body,
-                &Ty::Unknown {
-                    attr: TyAttr::default(),
-                },
-            );
+            let natural = self.pattern_natural_type(pat_id, body, &Ty::unknown());
             if !matches!(
                 natural,
                 Ty::Unknown { .. } | Ty::BuiltinUnknown { .. } | Ty::Error { .. } | Ty::TypeVar(..)
@@ -8543,13 +8389,7 @@ impl TypeInferenceBuilder<'_> {
         if matches!(&body.patterns[pat_id], ast::Pattern::Or(_)) {
             return Vec::new();
         }
-        let natural = self.pattern_natural_type(
-            pat_id,
-            body,
-            &Ty::Unknown {
-                attr: TyAttr::default(),
-            },
-        );
+        let natural = self.pattern_natural_type(pat_id, body, &Ty::unknown());
         // Pure `Unknown` natural type means a wildcard/bind: targets
         // every member, but the dispatcher prefers no-wrap in that case.
         if matches!(natural, Ty::Unknown { .. }) {
@@ -8594,7 +8434,7 @@ impl TypeInferenceBuilder<'_> {
             }
             Ty::Optional(inner, _) => {
                 self.collect_overlap_atoms(&inner, out);
-                out.push(Ty::Primitive(PrimitiveType::Null, TyAttr::default()));
+                out.push(Ty::null());
             }
             other => out.push(other),
         }
@@ -8605,9 +8445,7 @@ impl TypeInferenceBuilder<'_> {
     fn atoms_overlap(&self, a: &Ty, b: &Ty) -> bool {
         // Error/recovery types are bidirectionally compatible with
         // anything to suppress cascading diagnostics.
-        if matches!(a, Ty::Unknown { .. } | Ty::Error { .. })
-            || matches!(b, Ty::Unknown { .. } | Ty::Error { .. })
-        {
+        if Self::is_unknown_or_error(a) || Self::is_unknown_or_error(b) {
             return true;
         }
         // Unconstrained type variables target every atom.
@@ -8961,10 +8799,7 @@ impl TypeInferenceBuilder<'_> {
             }
             Ty::Optional(inner, _) => {
                 let inner_dpat = self.dpat_for_type(inner, scrut_ty);
-                let null_dpat = DPat::single(
-                    Ty::Primitive(PrimitiveType::Null, TyAttr::default()),
-                    scrut_ty.clone(),
-                );
+                let null_dpat = DPat::single(Ty::null(), scrut_ty.clone());
                 Self::or_combine(vec![inner_dpat, null_dpat], scrut_ty)
             }
             Ty::Union(members, _) => {
@@ -9201,9 +9036,7 @@ impl TypeInferenceBuilder<'_> {
         // Determine element type from the (possibly narrowed) scrutinee.
         let elem_ty = match self.expand_alias_chains(effective_scrut.clone()) {
             Ty::List(elem, _) | Ty::EvolvingList(elem, _) => *elem,
-            _ => Ty::Unknown {
-                attr: TyAttr::default(),
-            },
+            _ => Ty::unknown(),
         };
 
         // Reject any non-trivial rest sub-pattern: only bare `..` is
@@ -9431,15 +9264,15 @@ impl TypeInferenceBuilder<'_> {
 /// Returns `None` for class/enum names that need full resolution.
 fn bare_type_sugar_to_ty(name: &Name) -> Option<Ty> {
     match name.as_str() {
-        "int" => Some(Ty::Primitive(PrimitiveType::Int, TyAttr::default())),
-        "float" => Some(Ty::Primitive(PrimitiveType::Float, TyAttr::default())),
-        "string" => Some(Ty::Primitive(PrimitiveType::String, TyAttr::default())),
-        "bool" => Some(Ty::Primitive(PrimitiveType::Bool, TyAttr::default())),
-        "null" => Some(Ty::Primitive(PrimitiveType::Null, TyAttr::default())),
-        "image" => Some(Ty::Primitive(PrimitiveType::Image, TyAttr::default())),
-        "audio" => Some(Ty::Primitive(PrimitiveType::Audio, TyAttr::default())),
-        "video" => Some(Ty::Primitive(PrimitiveType::Video, TyAttr::default())),
-        "pdf" => Some(Ty::Primitive(PrimitiveType::Pdf, TyAttr::default())),
+        "int" => Some(Ty::int()),
+        "float" => Some(Ty::float()),
+        "string" => Some(Ty::string()),
+        "bool" => Some(Ty::bool()),
+        "null" => Some(Ty::null()),
+        "image" => Some(Ty::image()),
+        "audio" => Some(Ty::audio()),
+        "video" => Some(Ty::video()),
+        "pdf" => Some(Ty::pdf()),
         _ => None,
     }
 }

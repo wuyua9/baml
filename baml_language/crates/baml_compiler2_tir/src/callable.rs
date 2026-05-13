@@ -297,9 +297,7 @@ pub(crate) fn instantiated_callee_throws(
             let arg_ty = inference
                 .expression_type(arg_expr_id)
                 .cloned()
-                .unwrap_or(Ty::Unknown {
-                    attr: TyAttr::default(),
-                });
+                .unwrap_or(Ty::unknown());
             crate::generics::infer_bindings_allow_typevars(&param.ty, &arg_ty, &mut bindings);
         }
     } else {
@@ -307,9 +305,7 @@ pub(crate) fn instantiated_callee_throws(
             let arg_ty = inference
                 .expression_type(*arg_expr_id)
                 .cloned()
-                .unwrap_or(Ty::Unknown {
-                    attr: TyAttr::default(),
-                });
+                .unwrap_or(Ty::unknown());
             crate::generics::infer_bindings_allow_typevars(&param.ty, &arg_ty, &mut bindings);
         }
     }
@@ -339,9 +335,7 @@ pub fn callable_throws<'db>(db: &'db dyn crate::Db, function: FunctionLoc<'db>) 
     match baml_compiler2_ppir::function_body(db, function).as_ref() {
         FunctionBody::Expr(body) => {
             let Some(scope_id) = function_scope_id(db, function) else {
-                return Ty::Unknown {
-                    attr: TyAttr::default(),
-                };
+                return Ty::unknown();
             };
             let inference = infer_scope_types(db, scope_id);
             let facts = crate::throws_analysis::collect_escaping_throws(
@@ -358,8 +352,6 @@ pub fn callable_throws<'db>(db: &'db dyn crate::Db, function: FunctionLoc<'db>) 
         FunctionBody::Builtin(_) => Ty::Never {
             attr: TyAttr::default(),
         },
-        FunctionBody::Missing => Ty::Unknown {
-            attr: TyAttr::default(),
-        },
+        FunctionBody::Missing => Ty::unknown(),
     }
 }

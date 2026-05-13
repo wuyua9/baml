@@ -482,6 +482,56 @@ impl Ty {
             other => other,
         }
     }
+
+    // ── Factories for default-attr forms ─────────────────────────────────────
+    //
+    // Convenience constructors for the very common `Ty::Primitive(_, TyAttr::default())`
+    // and `Ty::Unknown { attr: TyAttr::default() }` forms. Construction sites
+    // outnumber destructure matches, so the helpers stay focused on
+    // construction and the match arms keep their explicit shape.
+
+    /// Construct `Ty::Unknown` with default attributes — the inference recovery sentinel.
+    pub fn unknown() -> Ty {
+        Ty::Unknown {
+            attr: TyAttr::default(),
+        }
+    }
+
+    /// Construct a primitive `Ty` with default attributes.
+    pub fn primitive(p: PrimitiveType) -> Ty {
+        Ty::Primitive(p, TyAttr::default())
+    }
+
+    pub fn null() -> Ty {
+        Self::primitive(PrimitiveType::Null)
+    }
+    pub fn int() -> Ty {
+        Self::primitive(PrimitiveType::Int)
+    }
+    pub fn float() -> Ty {
+        Self::primitive(PrimitiveType::Float)
+    }
+    pub fn bool() -> Ty {
+        Self::primitive(PrimitiveType::Bool)
+    }
+    pub fn string() -> Ty {
+        Self::primitive(PrimitiveType::String)
+    }
+    pub fn uint8_array() -> Ty {
+        Self::primitive(PrimitiveType::Uint8Array)
+    }
+    pub fn image() -> Ty {
+        Self::primitive(PrimitiveType::Image)
+    }
+    pub fn audio() -> Ty {
+        Self::primitive(PrimitiveType::Audio)
+    }
+    pub fn video() -> Ty {
+        Self::primitive(PrimitiveType::Video)
+    }
+    pub fn pdf() -> Ty {
+        Self::primitive(PrimitiveType::Pdf)
+    }
 }
 
 // ── Display impls ────────────────────────────────────────────────────────────
