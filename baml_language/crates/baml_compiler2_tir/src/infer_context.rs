@@ -815,9 +815,23 @@ impl<'db> InferContext<'db> {
         self.scope
     }
 
-    /// Report a type error at a specific expression, with optional related locations.
-    pub fn report(&self, error: TirTypeError, at: ExprId, related: Vec<RelatedNote<'db>>) {
-        if self.suppress_member_lookup_errors.get() && is_synthesized_code_diag(&error) {
+    // Single push-site for all `report*` methods. Owns the suppression check
+    // and the diagnostics-vec push. `suppressable` distinguishes the two
+    // policies the public methods inherit historically: error-at-Expr/Member/
+    // Segment/TypeAnnot/Span all suppress synthesized-code errors, while
+    // error-at-Stmt and all warning variants always emit.
+    fn emit(
+        &self,
+        error: TirTypeError,
+        severity: DiagnosticSeverity,
+        primary: DiagnosticLocation,
+        related: Vec<RelatedNote<'db>>,
+        suppressable: bool,
+    ) {
+        if suppressable
+            && self.suppress_member_lookup_errors.get()
+            && is_synthesized_code_diag(&error)
+        {
             return;
         }
         self.diagnostics
@@ -825,10 +839,21 @@ impl<'db> InferContext<'db> {
             .diagnostics
             .push(TirDiagnostic {
                 error,
-                severity: DiagnosticSeverity::Error,
-                primary: DiagnosticLocation::Expr(at),
+                severity,
+                primary,
                 related,
             });
+    }
+
+    /// Report a type error at a specific expression, with optional related locations.
+    pub fn report(&self, error: TirTypeError, at: ExprId, related: Vec<RelatedNote<'db>>) {
+        self.emit(
+            error,
+            DiagnosticSeverity::Error,
+            DiagnosticLocation::Expr(at),
+            related,
+            true,
+        );
     }
 
     /// Convenience: report an error with no related locations.
@@ -843,18 +868,13 @@ impl<'db> InferContext<'db> {
         at: ExprId,
         related: Vec<RelatedNote<'db>>,
     ) {
-        if self.suppress_member_lookup_errors.get() && is_synthesized_code_diag(&error) {
-            return;
-        }
-        self.diagnostics
-            .borrow_mut()
-            .diagnostics
-            .push(TirDiagnostic {
-                error,
-                severity: DiagnosticSeverity::Error,
-                primary: DiagnosticLocation::ExprMember(at),
-                related,
-            });
+        self.emit(
+            error,
+            DiagnosticSeverity::Error,
+            DiagnosticLocation::ExprMember(at),
+            related,
+            true,
+        );
     }
 
     /// Convenience: report at member with no related locations.
@@ -871,34 +891,24 @@ impl<'db> InferContext<'db> {
         segment_idx: usize,
         related: Vec<RelatedNote<'db>>,
     ) {
-        if self.suppress_member_lookup_errors.get() && is_synthesized_code_diag(&error) {
-            return;
-        }
-        self.diagnostics
-            .borrow_mut()
-            .diagnostics
-            .push(TirDiagnostic {
-                error,
-                severity: DiagnosticSeverity::Error,
-                primary: DiagnosticLocation::ExprSegment(at, segment_idx),
-                related,
-            });
+        self.emit(
+            error,
+            DiagnosticSeverity::Error,
+            DiagnosticLocation::ExprSegment(at, segment_idx),
+            related,
+            true,
+        );
     }
 
     /// Report a type error at a type annotation location.
     pub fn report_at_type_annot(&self, error: TirTypeError, at: TypeAnnotId) {
-        if self.suppress_member_lookup_errors.get() && is_synthesized_code_diag(&error) {
-            return;
-        }
-        self.diagnostics
-            .borrow_mut()
-            .diagnostics
-            .push(TirDiagnostic {
-                error,
-                severity: DiagnosticSeverity::Error,
-                primary: DiagnosticLocation::TypeAnnot(at),
-                related: Vec::new(),
-            });
+        self.emit(
+            error,
+            DiagnosticSeverity::Error,
+            DiagnosticLocation::TypeAnnot(at),
+            Vec::new(),
+            true,
+        );
     }
 
     /// Report a type error at a raw source span (for type annotations).
@@ -913,70 +923,57 @@ impl<'db> InferContext<'db> {
         span: TextRange,
         related: Vec<RelatedNote<'db>>,
     ) {
-        if self.suppress_member_lookup_errors.get() && is_synthesized_code_diag(&error) {
-            return;
-        }
-        self.diagnostics
-            .borrow_mut()
-            .diagnostics
-            .push(TirDiagnostic {
-                error,
-                severity: DiagnosticSeverity::Error,
-                primary: DiagnosticLocation::Span(span),
-                related,
-            });
+        self.emit(
+            error,
+            DiagnosticSeverity::Error,
+            DiagnosticLocation::Span(span),
+            related,
+            true,
+        );
     }
 
     /// Report a type error at a specific statement.
     pub fn report_at_stmt(&self, error: TirTypeError, at: StmtId) {
-        self.diagnostics
-            .borrow_mut()
-            .diagnostics
-            .push(TirDiagnostic {
-                error,
-                severity: DiagnosticSeverity::Error,
-                primary: DiagnosticLocation::Stmt(at),
-                related: Vec::new(),
-            });
+        self.emit(
+            error,
+            DiagnosticSeverity::Error,
+            DiagnosticLocation::Stmt(at),
+            Vec::new(),
+            false,
+        );
     }
 
     /// Report a warning-level diagnostic at a specific statement.
     pub fn report_warning_at_stmt(&self, error: TirTypeError, at: StmtId) {
-        self.diagnostics
-            .borrow_mut()
-            .diagnostics
-            .push(TirDiagnostic {
-                error,
-                severity: DiagnosticSeverity::Warning,
-                primary: DiagnosticLocation::Stmt(at),
-                related: Vec::new(),
-            });
+        self.emit(
+            error,
+            DiagnosticSeverity::Warning,
+            DiagnosticLocation::Stmt(at),
+            Vec::new(),
+            false,
+        );
     }
 
     /// Report a warning-level diagnostic at an expression.
     pub fn report_warning_simple(&self, error: TirTypeError, at: ExprId) {
-        self.diagnostics
-            .borrow_mut()
-            .diagnostics
-            .push(TirDiagnostic {
-                error,
-                severity: DiagnosticSeverity::Warning,
-                primary: DiagnosticLocation::Expr(at),
-                related: Vec::new(),
-            });
+        self.emit(
+            error,
+            DiagnosticSeverity::Warning,
+            DiagnosticLocation::Expr(at),
+            Vec::new(),
+            false,
+        );
     }
 
     /// Report a warning-level diagnostic at a raw source span.
     pub fn report_warning_at_span(&self, error: TirTypeError, span: TextRange) {
-        self.diagnostics
-            .borrow_mut()
-            .diagnostics
-            .push(TirDiagnostic {
-                error,
-                severity: DiagnosticSeverity::Warning,
-                primary: DiagnosticLocation::Span(span),
-                related: Vec::new(),
-            });
+        self.emit(
+            error,
+            DiagnosticSeverity::Warning,
+            DiagnosticLocation::Span(span),
+            Vec::new(),
+            false,
+        );
     }
 
     /// Consume the context and return accumulated diagnostics.
