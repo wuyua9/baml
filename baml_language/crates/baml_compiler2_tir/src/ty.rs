@@ -532,6 +532,67 @@ impl Ty {
     pub fn pdf() -> Ty {
         Self::primitive(PrimitiveType::Pdf)
     }
+
+    // ── Structural visitors ──────────────────────────────────────────────────
+
+    /// Returns `true` if `predicate` holds for `self` or any nested type
+    /// reachable through structural recursion (class type-args, union members,
+    /// list/map/optional elements, function param/ret/throws). Leaf variants
+    /// that don't nest other types (primitives, literals, type vars, enum
+    /// types, etc.) are tested via `predicate` only and don't recurse.
+    ///
+    /// Short-circuits on the first `true` return.
+    ///
+    /// Accepts `FnMut` so callers can thread mutable state (e.g. visited-set
+    /// guards for alias-cycle detection).
+    pub fn contains_any<F: FnMut(&Ty) -> bool>(&self, mut predicate: F) -> bool {
+        self.contains_any_inner(&mut predicate)
+    }
+
+    // Two-tier pattern: the outer `contains_any` is generic for ergonomic
+    // calling, this inner takes `&mut dyn FnMut` so the recursive walker is
+    // compiled exactly once instead of monomorphized per closure type.
+    fn contains_any_inner(&self, predicate: &mut dyn FnMut(&Ty) -> bool) -> bool {
+        if predicate(self) {
+            return true;
+        }
+        match self {
+            Ty::Class(_, args, _) | Ty::Union(args, _) => {
+                args.iter().any(|t| t.contains_any_inner(predicate))
+            }
+            Ty::List(elem, _) | Ty::EvolvingList(elem, _) | Ty::Optional(elem, _) => {
+                elem.contains_any_inner(predicate)
+            }
+            Ty::Map(key, value, _) | Ty::EvolvingMap(key, value, _) => {
+                key.contains_any_inner(predicate) || value.contains_any_inner(predicate)
+            }
+            Ty::Function {
+                params,
+                ret,
+                throws,
+                ..
+            } => {
+                params
+                    .iter()
+                    .any(|param| param.ty.contains_any_inner(predicate))
+                    || ret.contains_any_inner(predicate)
+                    || throws.contains_any_inner(predicate)
+            }
+            Ty::Enum(..)
+            | Ty::EnumVariant(..)
+            | Ty::TypeAlias(..)
+            | Ty::Primitive(..)
+            | Ty::Literal(..)
+            | Ty::TypeVar(..)
+            | Ty::Unknown { .. }
+            | Ty::BuiltinUnknown { .. }
+            | Ty::Never { .. }
+            | Ty::Void { .. }
+            | Ty::Error { .. }
+            | Ty::RustType { .. }
+            | Ty::Type { .. } => false,
+        }
+    }
 }
 
 // ── Display impls ────────────────────────────────────────────────────────────

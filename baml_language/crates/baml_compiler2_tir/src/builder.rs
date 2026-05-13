@@ -4356,7 +4356,7 @@ impl<'db> TypeInferenceBuilder<'db> {
     }
 
     fn ty_contains_recovery_unknown(ty: &Ty) -> bool {
-        Self::ty_contains_any(ty, &|t| {
+        ty.contains_any(|t| {
             matches!(
                 t,
                 Ty::Unknown { .. } | Ty::BuiltinUnknown { .. } | Ty::Error { .. }
@@ -4373,57 +4373,9 @@ impl<'db> TypeInferenceBuilder<'db> {
     }
 
     fn ty_contains_unfilled_generic_class(ty: &Ty) -> bool {
-        Self::ty_contains_any(
-            ty,
-            &|t| matches!(t, Ty::Class(qn, type_args, _) if type_args.is_empty() && !qn.generic_params.is_empty()),
-        )
-    }
-
-    /// Returns `true` if `predicate` holds for `ty` or any nested type reachable
-    /// through structural recursion (class type-args, union members, list/map/
-    /// optional elements, function param/ret/throws). Leaf variants that don't
-    /// nest other types (primitives, literals, type vars, enum types, etc.) are
-    /// tested via `predicate` only.
-    fn ty_contains_any(ty: &Ty, predicate: &dyn Fn(&Ty) -> bool) -> bool {
-        if predicate(ty) {
-            return true;
-        }
-        match ty {
-            Ty::Class(_, args, _) | Ty::Union(args, _) => {
-                args.iter().any(|t| Self::ty_contains_any(t, predicate))
-            }
-            Ty::List(elem, _) | Ty::EvolvingList(elem, _) | Ty::Optional(elem, _) => {
-                Self::ty_contains_any(elem, predicate)
-            }
-            Ty::Map(key, value, _) | Ty::EvolvingMap(key, value, _) => {
-                Self::ty_contains_any(key, predicate) || Self::ty_contains_any(value, predicate)
-            }
-            Ty::Function {
-                params,
-                ret,
-                throws,
-                ..
-            } => {
-                params
-                    .iter()
-                    .any(|param| Self::ty_contains_any(&param.ty, predicate))
-                    || Self::ty_contains_any(ret, predicate)
-                    || Self::ty_contains_any(throws, predicate)
-            }
-            Ty::Enum(..)
-            | Ty::EnumVariant(..)
-            | Ty::TypeAlias(..)
-            | Ty::Primitive(..)
-            | Ty::Literal(..)
-            | Ty::TypeVar(..)
-            | Ty::Unknown { .. }
-            | Ty::BuiltinUnknown { .. }
-            | Ty::Never { .. }
-            | Ty::Void { .. }
-            | Ty::Error { .. }
-            | Ty::RustType { .. }
-            | Ty::Type { .. } => false,
-        }
+        ty.contains_any(|t| {
+            matches!(t, Ty::Class(qn, type_args, _) if type_args.is_empty() && !qn.generic_params.is_empty())
+        })
     }
 
     fn intersect_pattern_flow_types(&self, incoming: &Ty, constraint: &Ty) -> Ty {

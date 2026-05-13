@@ -321,26 +321,7 @@ pub fn skip_self_param(params: &[FunctionParamTy]) -> &[FunctionParamTy] {
 
 /// Check if a type contains any `Ty::TypeVar` anywhere in its structure.
 pub fn contains_typevar(ty: &Ty) -> bool {
-    match ty {
-        Ty::TypeVar(_, _) => true,
-        Ty::List(inner, _) | Ty::Optional(inner, _) | Ty::EvolvingList(inner, _) => {
-            contains_typevar(inner)
-        }
-        Ty::Map(k, v, _) | Ty::EvolvingMap(k, v, _) => contains_typevar(k) || contains_typevar(v),
-        Ty::Union(tys, _) => tys.iter().any(contains_typevar),
-        Ty::Function {
-            params,
-            ret,
-            throws,
-            ..
-        } => {
-            params.iter().any(|param| contains_typevar(&param.ty))
-                || contains_typevar(ret)
-                || contains_typevar(throws)
-        }
-        Ty::Class(_, type_args, _) => type_args.iter().any(contains_typevar),
-        _ => false,
-    }
+    ty.contains_any(|t| matches!(t, Ty::TypeVar(_, _)))
 }
 
 /// Infer type variable bindings by walking formal and actual types in parallel.

@@ -521,35 +521,16 @@ fn ty_has_cycle(
     visited: &mut HashSet<QualifiedTypeName>,
     stack: &mut HashSet<QualifiedTypeName>,
 ) -> bool {
-    match ty {
-        Ty::TypeAlias(qn, _) if aliases.contains_key(qn) => has_cycle(qn, aliases, visited, stack),
-        Ty::Optional(inner, _) | Ty::List(inner, _) | Ty::EvolvingList(inner, _) => {
-            ty_has_cycle(inner, aliases, visited, stack)
+    // Only `Ty::TypeAlias` carries the cycle-relevant info; structural
+    // recursion through containers/unions/etc. is handled by `contains_any`.
+    ty.contains_any(|t| {
+        matches!(t, Ty::TypeAlias(qn, _) if aliases.contains_key(qn)) && {
+            let Ty::TypeAlias(qn, _) = t else {
+                unreachable!()
+            };
+            has_cycle(qn, aliases, visited, stack)
         }
-        Ty::Map(key, value, _) | Ty::EvolvingMap(key, value, _) => {
-            ty_has_cycle(key, aliases, visited, stack)
-                || ty_has_cycle(value, aliases, visited, stack)
-        }
-        Ty::Union(types, _) => types
-            .iter()
-            .any(|t| ty_has_cycle(t, aliases, visited, stack)),
-        Ty::Class(_, type_args, _) => type_args
-            .iter()
-            .any(|t| ty_has_cycle(t, aliases, visited, stack)),
-        Ty::Function {
-            params,
-            ret,
-            throws,
-            ..
-        } => {
-            params
-                .iter()
-                .any(|param| ty_has_cycle(&param.ty, aliases, visited, stack))
-                || ty_has_cycle(ret, aliases, visited, stack)
-                || ty_has_cycle(throws, aliases, visited, stack)
-        }
-        _ => false,
-    }
+    })
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
