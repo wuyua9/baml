@@ -1311,10 +1311,10 @@ mod tests {
         )
     }
     fn bool_ty() -> Ty {
-        Ty::Primitive(PrimitiveType::Bool, Default::default())
+        Ty::bool()
     }
     fn int_ty() -> Ty {
-        Ty::Primitive(PrimitiveType::Int, Default::default())
+        Ty::int()
     }
 
     #[test]
@@ -1671,7 +1671,7 @@ mod tests {
         Ty::Union(ts, Default::default())
     }
     fn null_ty() -> Ty {
-        Ty::Primitive(PrimitiveType::Null, Default::default())
+        Ty::null()
     }
     fn never_ty() -> Ty {
         Ty::Never {
@@ -4299,10 +4299,7 @@ mod tests {
                 }
             }
             fn class_field_types(&self, _q: &QualifiedTypeName, _t: &Ty) -> Vec<Ty> {
-                vec![
-                    Ty::Primitive(PrimitiveType::Bool, Default::default()),
-                    Ty::Primitive(PrimitiveType::Bool, Default::default()),
-                ]
+                vec![Ty::bool(), Ty::bool()]
             }
             fn list_element_type(&self, ty: &Ty) -> Ty {
                 ty.clone()

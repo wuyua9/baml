@@ -1427,9 +1427,10 @@ pub fn render_scope_diagnostics<'db>(
                 let ancestor = &index.scopes[ancestor_fsi.index() as usize];
                 match &ancestor.kind {
                     ScopeKind::Function => {
-                        let Some(name) = ancestor.name.as_ref() else {
-                            continue;
-                        };
+                        let name = ancestor
+                            .name
+                            .as_ref()
+                            .unwrap_or_else(|| unreachable!("Functions should always have names"));
                         if let Some((_, func_data)) =
                             item_tree.find_function_by_name_and_span(name, ancestor.range)
                         {
@@ -1444,9 +1445,10 @@ pub fn render_scope_diagnostics<'db>(
                         }
                     }
                     ScopeKind::Let => {
-                        let Some(name) = ancestor.name.as_ref() else {
-                            continue;
-                        };
+                        let name = ancestor
+                            .name
+                            .as_ref()
+                            .unwrap_or_else(|| unreachable!("Lets should always have names"));
                         if let Some((_, let_data)) = item_tree.find_let_by_name(name) {
                             if let Some((ref body, ref sm)) = let_data.initializer
                                 && let Some((_, _, lambda_sm, _)) =
