@@ -24,7 +24,7 @@ use baml_compiler2_hir::{
     contributions::Definition,
     loc::{ClassLoc, EnumLoc, FunctionLoc, LetLoc, TypeAliasLoc},
     package::{PackageId, PackageItems},
-    scope::{FileScopeId, ScopeId, ScopeKind},
+    scope::{FileScopeId, Scope, ScopeId, ScopeKind},
     semantic_index::{BindingId, BindingKind},
 };
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -198,6 +198,8 @@ impl DefaultParameterInference<'_> {
     }
 }
 
+/// Used in inference of a function call expression.
+/// Will insert default values for omitted optional parameters.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallPlan {
     pub bindings: Vec<ParamBinding>,
@@ -497,23 +499,20 @@ fn find_lambda_by_span<'a>(
     for (expr_id, expr) in body.exprs.iter() {
         if let AstExpr::Lambda(ref func_def) = *expr {
             let span = source_map.expr_span(expr_id);
-            if span == target_span {
-                // Found the matching lambda
-                if let Some(baml_compiler2_ast::FunctionBodyDef::Expr(
+            if span == target_span
+                && let Some(baml_compiler2_ast::FunctionBodyDef::Expr(
                     ref lambda_body,
                     ref lambda_sm,
                 )) = func_def.body
-                {
-                    return Some((func_def, lambda_body, lambda_sm, expr_id));
-                }
+            {
+                return Some((func_def, lambda_body, lambda_sm, expr_id));
             }
             // Recurse into nested lambda bodies
             if let Some(baml_compiler2_ast::FunctionBodyDef::Expr(ref nested_body, ref nested_sm)) =
                 func_def.body
+                && let Some(found) = find_lambda_by_span(nested_body, nested_sm, target_span)
             {
-                if let Some(found) = find_lambda_by_span(nested_body, nested_sm, target_span) {
-                    return Some(found);
-                }
+                return Some(found);
             }
         }
     }
@@ -591,190 +590,183 @@ pub fn infer_scope_types<'db>(
             // Both checks are required to disambiguate companion functions that
             // share the parent's span.
             let item_tree = baml_compiler2_ppir::file_item_tree(db, file);
-            let mut found = false;
-            for (local_id, func_data) in &item_tree.functions {
-                if func_data.span == scope.range && scope.name.as_ref() == Some(&func_data.name) {
-                    let func_loc = baml_compiler2_hir::loc::FunctionLoc::new(db, file, *local_id);
-                    let body = baml_compiler2_ppir::function_body(db, func_loc);
-                    let sig = baml_compiler2_ppir::elaborated_function_signature(db, func_loc);
+            let fn_name = scope
+                .name
+                .as_ref()
+                .unwrap_or_else(|| unreachable!("Functions should always have names"));
 
-                    // Compute the generic params for this function scope.
-                    // If this is a method inside a class, also include the class's generic params.
-                    let mut generic_params = sig.user_generic_params.clone();
-                    generic_params.extend(sig.synthetic_effect_params.iter().cloned());
-                    if let Some(parent_idx) = scope.parent {
-                        let parent = &index.scopes[parent_idx.index() as usize];
-                        if matches!(parent.kind, ScopeKind::Class) {
-                            if let Some(class_name) = &parent.name {
-                                for class_data in item_tree.classes.values() {
-                                    if class_data.name == *class_name {
-                                        // Check for method-level type params that shadow class-level ones.
-                                        for mp in &sig.user_generic_params {
-                                            if class_data.generic_params.iter().any(|cp| cp == mp) {
-                                                builder.report_at_span(
-                                                    crate::infer_context::TirTypeError::TypeParamShadowed {
-                                                        param_name: mp.clone(),
-                                                        class_name: class_name.clone(),
-                                                    },
-                                                    func_data.span,
-                                                );
-                                            }
-                                        }
-                                        let mut merged = class_data.generic_params.clone();
-                                        merged.extend(generic_params);
-                                        generic_params = merged;
-                                        break;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    builder.set_generic_params(generic_params.clone());
-                    if let Some(sm) = baml_compiler2_ppir::function_body_source_map(db, func_loc) {
-                        builder.set_body_source_map(sm);
-                    }
-                    builder.set_auto_derived(matches!(
-                        func_data.origin,
-                        ast::FunctionOrigin::AutoDerive
-                    ));
+            if let Some((local_id, func_data)) =
+                item_tree.find_function_by_name_and_span(fn_name, scope.range)
+            {
+                let func_loc = baml_compiler2_hir::loc::FunctionLoc::new(db, file, local_id);
+                let body = baml_compiler2_ppir::function_body(db, func_loc);
+                let sig = baml_compiler2_ppir::elaborated_function_signature(db, func_loc);
 
-                    if let FunctionBody::Expr(expr_body) = body.as_ref() {
-                        // Get declared return type
-                        let mut diags = Vec::new();
-                        let return_ty = sig
-                            .return_type
-                            .as_ref()
-                            .map(|te| {
-                                crate::lower_type_expr::lower_type_expr_in_ns(
-                                    db,
-                                    te,
-                                    pkg_items,
-                                    &pkg_info.namespace_path,
-                                    &generic_params,
-                                    &mut diags,
-                                )
-                            })
-                            .unwrap_or(Ty::Unknown {
-                                attr: TyAttr::default(),
-                            });
-
-                        // Report unresolved type diagnostics for return type
-                        if !diags.is_empty() {
-                            let sig_sm =
-                                baml_compiler2_ppir::elaborated_function_signature_source_map(
-                                    db, func_loc,
-                                );
-                            if let Some(ret_span) = sig_sm.return_type_span {
-                                for diag in diags.drain(..) {
-                                    builder.report_at_span(diag, ret_span);
-                                }
-                            }
-                        }
-
-                        // Set declared return type for return statement checking
-                        builder.set_return_type(return_ty.clone());
-
-                        // Determine enclosing class name for `self` parameter resolution
-                        let enclosing_class_name: Option<Name> =
-                            scope.parent.and_then(|parent_idx| {
-                                let parent = &index.scopes[parent_idx.index() as usize];
-                                if matches!(parent.kind, ScopeKind::Class) {
-                                    parent.name.clone()
-                                } else {
-                                    None
-                                }
-                            });
-
-                        // Add parameter bindings as locals
-                        let sig_sm = baml_compiler2_ppir::elaborated_function_signature_source_map(
-                            db, func_loc,
-                        );
-                        for (i, param) in sig.params.iter().enumerate() {
-                            let param_ty = if param.name.as_str() == "self"
-                                && matches!(param.ty, baml_compiler2_ast::TypeExpr::Unknown { .. })
-                            {
-                                // `self` parameter with no type annotation — infer from enclosing class
-                                enclosing_class_name
-                                    .as_ref()
-                                    .and_then(|cn| {
-                                        let ns_path = &pkg_info.namespace_path;
-                                        pkg_items.lookup_type(ns_path, cn).map(|def| {
-                                            Ty::Class(
-                                                crate::lower_type_expr::qualify_def(db, def, cn),
-                                                vec![],
-                                                TyAttr::default(),
-                                            )
-                                        })
-                                    })
-                                    .unwrap_or(Ty::Unknown {
-                                        attr: TyAttr::default(),
-                                    })
-                            } else {
-                                let mut param_diags = Vec::new();
-                                let ty = crate::lower_type_expr::lower_type_expr_in_ns(
-                                    db,
-                                    &param.ty,
-                                    pkg_items,
-                                    &pkg_info.namespace_path,
-                                    &generic_params,
-                                    &mut param_diags,
-                                );
-                                if !param_diags.is_empty() {
-                                    let span = sig_sm
-                                        .param_type_spans
-                                        .get(i)
-                                        .copied()
-                                        .flatten()
-                                        .or_else(|| sig_sm.param_spans.get(i).copied())
-                                        .unwrap_or_default();
-                                    for diag in param_diags {
-                                        builder.report_at_span(diag, span);
-                                    }
-                                }
-                                ty
-                            };
-                            builder.add_local(param.name.clone(), param_ty.clone());
-                            builder.param_types.push((param.name.clone(), param_ty));
-                        }
-
-                        let param_types = builder.param_types.clone();
-                        let parameter_defaults =
-                            baml_compiler2_ppir::function_parameter_defaults(db, func_loc);
-                        builder.check_function_parameter_defaults(
-                            &func_data.params,
-                            &parameter_defaults,
-                            &param_types,
-                        );
-
-                        // Check root expression against declared return type
-                        if let Some(root_expr) = expr_body.root_expr {
-                            builder.check_expr(root_expr, expr_body, &return_ty);
-                        }
-
-                        // Validate declared `throws` against effective escaping throws.
-                        // Auto-derived methods (synthesized `to_json` /
-                        // `from_json`) use a conservative pre-baked throws
-                        // clause; the body's actual escaping throws can be
-                        // wider when fields have malformed/unknown types.
-                        // The user can't fix the synthesized contract, so
-                        // skip the entire check for auto-derive bodies.
-                        let is_auto_derive =
-                            matches!(func_data.origin, ast::FunctionOrigin::AutoDerive);
-                        if !is_auto_derive {
-                            builder.check_throws_contract(
-                                expr_body,
-                                sig.throws.as_ref(),
-                                sig_sm.throws_type_span,
+                // Compute the generic params for this function scope.
+                // If this is a method inside a class, also include the class's generic params.
+                let mut generic_params = sig.user_generic_params.clone();
+                generic_params.extend(sig.synthetic_effect_params.iter().cloned());
+                if let Some(parent_idx) = scope.parent
+                    && let Scope {
+                        kind: ScopeKind::Class,
+                        name: Some(class_name),
+                        ..
+                    } = &index.scopes[parent_idx.index() as usize]
+                    && let Some((_, class_data)) = item_tree.find_class_by_name(class_name)
+                {
+                    // Check for method-level type params that shadow class-level ones.
+                    for mp in &sig.user_generic_params {
+                        if class_data.generic_params.iter().any(|cp| cp == mp) {
+                            builder.report_at_span(
+                                crate::infer_context::TirTypeError::TypeParamShadowed {
+                                    param_name: mp.clone(),
+                                    class_name: class_name.clone(),
+                                },
                                 func_data.span,
-                                true,
                             );
                         }
                     }
-                    found = true;
-                    break;
+                    let mut merged = class_data.generic_params.clone();
+                    merged.extend(generic_params);
+                    generic_params = merged;
                 }
-            }
-            if !found {
+                builder.set_generic_params(generic_params.clone());
+                if let Some(sm) = baml_compiler2_ppir::function_body_source_map(db, func_loc) {
+                    builder.set_body_source_map(sm);
+                }
+                builder
+                    .set_auto_derived(matches!(func_data.origin, ast::FunctionOrigin::AutoDerive));
+
+                if let FunctionBody::Expr(expr_body) = body.as_ref() {
+                    // Get declared return type
+                    let mut diags = Vec::new();
+                    let return_ty = sig
+                        .return_type
+                        .as_ref()
+                        .map(|te| {
+                            crate::lower_type_expr::lower_type_expr_in_ns(
+                                db,
+                                te,
+                                pkg_items,
+                                &pkg_info.namespace_path,
+                                &generic_params,
+                                &mut diags,
+                            )
+                        })
+                        .unwrap_or(Ty::Unknown {
+                            attr: TyAttr::default(),
+                        });
+
+                    // Report unresolved type diagnostics for return type
+                    if !diags.is_empty() {
+                        let sig_sm = baml_compiler2_ppir::elaborated_function_signature_source_map(
+                            db, func_loc,
+                        );
+                        if let Some(ret_span) = sig_sm.return_type_span {
+                            for diag in diags.drain(..) {
+                                builder.report_at_span(diag, ret_span);
+                            }
+                        }
+                    }
+
+                    // Set declared return type for return statement checking
+                    builder.set_return_type(return_ty.clone());
+
+                    // Determine enclosing class name for `self` parameter resolution
+                    let enclosing_class_name: Option<Name> = scope.parent.and_then(|parent_idx| {
+                        let parent = &index.scopes[parent_idx.index() as usize];
+                        if matches!(parent.kind, ScopeKind::Class) {
+                            parent.name.clone()
+                        } else {
+                            None
+                        }
+                    });
+
+                    // Add parameter bindings as locals
+                    let sig_sm =
+                        baml_compiler2_ppir::elaborated_function_signature_source_map(db, func_loc);
+                    for (i, param) in sig.params.iter().enumerate() {
+                        let param_ty = if param.name.as_str() == "self"
+                            && matches!(param.ty, baml_compiler2_ast::TypeExpr::Unknown { .. })
+                        {
+                            // `self` parameter with no type annotation — infer from enclosing class
+                            enclosing_class_name
+                                .as_ref()
+                                .and_then(|cn| {
+                                    let ns_path = &pkg_info.namespace_path;
+                                    pkg_items.lookup_type(ns_path, cn).map(|def| {
+                                        Ty::Class(
+                                            crate::lower_type_expr::qualify_def(db, def, cn),
+                                            vec![],
+                                            TyAttr::default(),
+                                        )
+                                    })
+                                })
+                                .unwrap_or(Ty::Unknown {
+                                    attr: TyAttr::default(),
+                                })
+                        } else {
+                            let mut param_diags = Vec::new();
+                            let ty = crate::lower_type_expr::lower_type_expr_in_ns(
+                                db,
+                                &param.ty,
+                                pkg_items,
+                                &pkg_info.namespace_path,
+                                &generic_params,
+                                &mut param_diags,
+                            );
+                            if !param_diags.is_empty() {
+                                let span = sig_sm
+                                    .param_type_spans
+                                    .get(i)
+                                    .copied()
+                                    .flatten()
+                                    .or_else(|| sig_sm.param_spans.get(i).copied())
+                                    .unwrap_or_default();
+                                for diag in param_diags {
+                                    builder.report_at_span(diag, span);
+                                }
+                            }
+                            ty
+                        };
+                        builder.add_local(param.name.clone(), param_ty.clone());
+                        builder.param_types.push((param.name.clone(), param_ty));
+                    }
+
+                    let param_types = builder.param_types.clone();
+                    let parameter_defaults =
+                        baml_compiler2_ppir::function_parameter_defaults(db, func_loc);
+                    builder.check_function_parameter_defaults(
+                        &func_data.params,
+                        &parameter_defaults,
+                        &param_types,
+                    );
+
+                    // Check root expression against declared return type
+                    if let Some(root_expr) = expr_body.root_expr {
+                        builder.check_expr(root_expr, expr_body, &return_ty);
+                    }
+
+                    // Validate declared `throws` against effective escaping throws.
+                    // Auto-derived methods (synthesized `to_json` /
+                    // `from_json`) use a conservative pre-baked throws
+                    // clause; the body's actual escaping throws can be
+                    // wider when fields have malformed/unknown types.
+                    // The user can't fix the synthesized contract, so
+                    // skip the entire check for auto-derive bodies.
+                    let is_auto_derive =
+                        matches!(func_data.origin, ast::FunctionOrigin::AutoDerive);
+                    if !is_auto_derive {
+                        builder.check_throws_contract(
+                            expr_body,
+                            sig.throws.as_ref(),
+                            sig_sm.throws_type_span,
+                            func_data.span,
+                            true,
+                        );
+                    }
+                }
+            } else {
                 // Template strings create ScopeKind::Function scopes but are
                 // stored in item_tree.template_strings, not item_tree.functions.
                 // They have no expression body to type-check, so skip silently.
@@ -849,11 +841,11 @@ pub fn infer_scope_types<'db>(
                     if !has_relevant_capture {
                         continue;
                     }
-                    let anc_inference = if let Some(idx) = inferred_owner_scopes
+                    let anc_inference = if let Some((_, inference)) = inferred_owner_scopes
                         .iter()
-                        .position(|(scope_id, _)| scope_id == &inference_scope_id)
+                        .find(|(scope_id, _)| scope_id == &inference_scope_id)
                     {
-                        inferred_owner_scopes[idx].1
+                        *inference
                     } else {
                         let inference = infer_scope_types(db, inference_scope_id);
                         inferred_owner_scopes.push((inference_scope_id, inference));
@@ -885,253 +877,234 @@ pub fn infer_scope_types<'db>(
                 let ancestor_scope = &index.scopes[ancestor_fsi.index() as usize];
                 match &ancestor_scope.kind {
                     ScopeKind::Function => {
+                        let func_name = ancestor_scope
+                            .name
+                            .as_ref()
+                            .unwrap_or_else(|| unreachable!("Functions should always have names"));
                         // Find the function by span + name in the item tree
-                        for func_data in item_tree.functions.values() {
-                            if func_data.span != ancestor_scope.range {
-                                continue;
-                            }
-                            if ancestor_scope.name.as_ref() != Some(&func_data.name) {
-                                continue;
-                            }
-                            // Get the function body from item_tree (includes source map)
-                            if let Some(baml_compiler2_ast::FunctionBodyDef::Expr(
-                                ref func_body,
-                                ref func_sm,
-                            )) = func_data.body
-                            {
-                                if let Some((func_def, lambda_body, _lambda_sm, _lambda_expr_id)) =
-                                    find_lambda_by_span(func_body, func_sm, lambda_span)
-                                {
-                                    // Look up contextual param types via the lambda's FileScopeId
-                                    // in the parent scope's nested_lambda_types map. This works
-                                    // for arbitrarily nested lambdas without calling
-                                    // infer_scope_types on intermediate Lambda ancestors (which
-                                    // would create a Salsa cycle through package_interface).
-                                    let parent_scope_id =
-                                        index.scope_ids[ancestor_fsi.index() as usize];
-                                    let parent_inference = infer_scope_types(db, parent_scope_id);
-                                    let contextual_param_tys = parent_inference
-                                        .nested_lambda_type(file_scope)
-                                        .and_then(|ty| {
-                                            if let Ty::Function { params, .. } = ty {
-                                                Some(params.clone())
-                                            } else {
-                                                None
-                                            }
-                                        });
+                        let Some((_, func_data)) = item_tree
+                            .find_function_by_name_and_span(func_name, ancestor_scope.range)
+                        else {
+                            continue 'ancestor_walk;
+                        };
 
-                                    // Seed builder with lambda params.
-                                    // Combine the enclosing function's generic params with the
-                                    // lambda's own generic params so that `T` from
-                                    // `function foo<T>() { ... || { reflect.type_of<T>() } }` is
-                                    // visible inside the lambda body.
-                                    //
-                                    // Also include class-level generic params if the enclosing
-                                    // function is a class method.  For a method on `class Box<T>`,
-                                    // `func_data.generic_params` is empty (no function-level
-                                    // generics), but a closure body inside `describe(self)` must
-                                    // still resolve `T` from `reflect.type_of<T>()`.
-                                    let mut generic_params: Vec<Name> = {
-                                        let mut gp = func_data.generic_params.clone();
-                                        if let Some(parent_fsi) = ancestor_scope.parent {
-                                            let parent_scope =
-                                                &index.scopes[parent_fsi.index() as usize];
-                                            if matches!(parent_scope.kind, ScopeKind::Class) {
-                                                if let Some(class_name) = &parent_scope.name {
-                                                    for class_data in item_tree.classes.values() {
-                                                        if class_data.name == *class_name {
-                                                            let mut merged =
-                                                                class_data.generic_params.clone();
-                                                            merged.extend(gp);
-                                                            gp = merged;
-                                                            break;
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        gp
-                                    };
-                                    for p in &func_def.generic_params {
-                                        if !generic_params.contains(p) {
-                                            generic_params.push(p.clone());
-                                        }
+                        // Get the function body from item_tree (includes source map)
+                        if let Some(baml_compiler2_ast::FunctionBodyDef::Expr(
+                            ref func_body,
+                            ref func_sm,
+                        )) = func_data.body
+                            && let Some((func_def, lambda_body, _lambda_sm, _lambda_expr_id)) =
+                                find_lambda_by_span(func_body, func_sm, lambda_span)
+                        {
+                            // Look up contextual param types via the lambda's FileScopeId
+                            // in the parent scope's nested_lambda_types map. This works
+                            // for arbitrarily nested lambdas without calling
+                            // infer_scope_types on intermediate Lambda ancestors (which
+                            // would create a Salsa cycle through package_interface).
+                            let parent_scope_id = index.scope_ids[ancestor_fsi.index() as usize];
+                            let parent_inference = infer_scope_types(db, parent_scope_id);
+                            let contextual_param_tys = parent_inference
+                                .nested_lambda_type(file_scope)
+                                .and_then(|ty| {
+                                    if let Ty::Function { params, .. } = ty {
+                                        Some(params.clone())
+                                    } else {
+                                        None
                                     }
-                                    builder.set_generic_params(generic_params.clone());
-                                    for (i, param) in func_def.params.iter().enumerate() {
-                                        let param_ty = param
-                                            .type_expr
-                                            .as_ref()
-                                            .map(|ste| {
-                                                crate::lower_type_expr::lower_type_expr_in_ns(
-                                                    db,
-                                                    &ste.expr,
-                                                    pkg_items,
-                                                    &pkg_info.namespace_path,
-                                                    &generic_params,
-                                                    &mut Vec::new(),
-                                                )
-                                            })
-                                            .or_else(|| {
-                                                // Fall back to contextual type from parent inference
-                                                contextual_param_tys
-                                                    .as_ref()
-                                                    .and_then(|pts| pts.get(i))
-                                                    .map(|param| param.ty.clone())
-                                            })
-                                            .unwrap_or(Ty::Unknown {
-                                                attr: TyAttr::default(),
-                                            });
-                                        builder.add_local(param.name.clone(), param_ty.clone());
-                                        builder.param_types.push((param.name.clone(), param_ty));
-                                    }
-                                    // Infer the lambda body
-                                    if let Some(root_expr) = lambda_body.root_expr {
-                                        builder.infer_expr(root_expr, lambda_body);
-                                    }
+                                });
+
+                            // Seed builder with lambda params.
+                            // Combine the enclosing function's generic params with the
+                            // lambda's own generic params so that `T` from
+                            // `function foo<T>() { ... || { reflect.type_of<T>() } }` is
+                            // visible inside the lambda body.
+                            //
+                            // Also include class-level generic params if the enclosing
+                            // function is a class method.  For a method on `class Box<T>`,
+                            // `func_data.generic_params` is empty (no function-level
+                            // generics), but a closure body inside `describe(self)` must
+                            // still resolve `T` from `reflect.type_of<T>()`.
+                            let mut generic_params: Vec<Name> = {
+                                let mut gp = func_data.generic_params.clone();
+                                if let Some(parent_fsi) = ancestor_scope.parent
+                                    && let Scope {
+                                        kind: ScopeKind::Class,
+                                        name: Some(class_name),
+                                        ..
+                                    } = &index.scopes[parent_fsi.index() as usize]
+                                    && let Some((_, class_data)) =
+                                        item_tree.find_class_by_name(class_name)
+                                {
+                                    let mut merged = class_data.generic_params.clone();
+                                    merged.extend(gp);
+                                    gp = merged;
+                                }
+                                gp
+                            };
+                            for p in &func_def.generic_params {
+                                if !generic_params.contains(p) {
+                                    generic_params.push(p.clone());
                                 }
                             }
-                            break 'ancestor_walk;
+                            builder.set_generic_params(generic_params.clone());
+                            for (i, param) in func_def.params.iter().enumerate() {
+                                let param_ty = param
+                                    .type_expr
+                                    .as_ref()
+                                    .map(|ste| {
+                                        crate::lower_type_expr::lower_type_expr_in_ns(
+                                            db,
+                                            &ste.expr,
+                                            pkg_items,
+                                            &pkg_info.namespace_path,
+                                            &generic_params,
+                                            &mut Vec::new(),
+                                        )
+                                    })
+                                    .or_else(|| {
+                                        // Fall back to contextual type from parent inference
+                                        contextual_param_tys
+                                            .as_ref()
+                                            .and_then(|pts| pts.get(i))
+                                            .map(|param| param.ty.clone())
+                                    })
+                                    .unwrap_or(Ty::Unknown {
+                                        attr: TyAttr::default(),
+                                    });
+                                builder.add_local(param.name.clone(), param_ty.clone());
+                                builder.param_types.push((param.name.clone(), param_ty));
+                            }
+                            // Infer the lambda body
+                            if let Some(root_expr) = lambda_body.root_expr {
+                                builder.infer_expr(root_expr, lambda_body);
+                            }
                         }
+                        break 'ancestor_walk;
                     }
                     ScopeKind::Let => {
+                        let name = ancestor_scope
+                            .name
+                            .as_ref()
+                            .unwrap_or_else(|| unreachable!("Lets should always have names"));
                         // Find the let binding by span + name in the item tree
-                        for (local_id, let_data) in &item_tree.lets {
-                            if let_data.span != ancestor_scope.range {
-                                continue;
-                            }
-                            if ancestor_scope.name.as_ref() != Some(&let_data.name) {
-                                continue;
-                            }
-                            let let_loc = LetLoc::new(db, file, *local_id);
-                            let body = baml_compiler2_hir::body::let_body(db, let_loc);
-                            let source_map_opt =
-                                baml_compiler2_hir::body::let_body_source_map(db, let_loc);
-                            if let (LetBody::Expr(let_body), Some(let_sm)) =
-                                (body.as_ref(), source_map_opt)
-                            {
-                                if let Some((func_def, lambda_body, _lambda_sm, _lambda_expr_id)) =
-                                    find_lambda_by_span(let_body, &let_sm, lambda_span)
-                                {
-                                    // Look up contextual param types via FileScopeId (same as Function branch).
-                                    let parent_scope_id =
-                                        index.scope_ids[ancestor_fsi.index() as usize];
-                                    let parent_inference = infer_scope_types(db, parent_scope_id);
-                                    let contextual_param_tys = parent_inference
-                                        .nested_lambda_type(file_scope)
-                                        .and_then(|ty| {
-                                            if let Ty::Function { params, .. } = ty {
-                                                Some(params.clone())
-                                            } else {
-                                                None
-                                            }
-                                        });
+                        let Some((local_id, _)) = item_tree.find_let_by_name(name) else {
+                            continue 'ancestor_walk;
+                        };
+                        let let_loc = LetLoc::new(db, file, local_id);
+                        let body = baml_compiler2_hir::body::let_body(db, let_loc);
+                        let source_map_opt =
+                            baml_compiler2_hir::body::let_body_source_map(db, let_loc);
+                        if let LetBody::Expr(let_body) = body.as_ref()
+                            && let Some(let_sm) = source_map_opt
+                            && let Some((func_def, lambda_body, _lambda_sm, _lambda_expr_id)) =
+                                find_lambda_by_span(let_body, &let_sm, lambda_span)
+                        {
+                            // Look up contextual param types via FileScopeId (same as Function branch).
+                            let parent_scope_id = index.scope_ids[ancestor_fsi.index() as usize];
+                            let parent_inference = infer_scope_types(db, parent_scope_id);
+                            let contextual_param_tys = parent_inference
+                                .nested_lambda_type(file_scope)
+                                .and_then(|ty| {
+                                    if let Ty::Function { params, .. } = ty {
+                                        Some(params.clone())
+                                    } else {
+                                        None
+                                    }
+                                });
 
-                                    // Seed builder with lambda params.
-                                    // Mirror the Function-branch merge: a lambda assigned via
-                                    // `let f = || { ... reflect.type_of<T>() }` inside a generic
-                                    // method/function must still see the enclosing function's
-                                    // generic params (and any class-level params if the
-                                    // enclosing function is a method).  The `Let` ancestor
-                                    // hides those; walk up to the nearest `Function` scope to
-                                    // recover them.
-                                    let mut generic_params: Vec<Name> = {
-                                        let mut gp: Vec<Name> = Vec::new();
-                                        let mut current = ancestor_scope.parent;
-                                        while let Some(fsi) = current {
-                                            let scope = &index.scopes[fsi.index() as usize];
-                                            match &scope.kind {
-                                                ScopeKind::Function => {
-                                                    for fd in item_tree.functions.values() {
-                                                        if fd.span == scope.range
-                                                            && scope.name.as_ref() == Some(&fd.name)
-                                                        {
-                                                            gp.clone_from(&fd.generic_params);
-                                                            if let Some(grandparent_fsi) =
-                                                                scope.parent
-                                                            {
-                                                                let grandparent_scope = &index
-                                                                    .scopes
-                                                                    [grandparent_fsi.index()
-                                                                        as usize];
-                                                                if matches!(
-                                                                    grandparent_scope.kind,
-                                                                    ScopeKind::Class
-                                                                ) {
-                                                                    if let Some(class_name) =
-                                                                        &grandparent_scope.name
-                                                                    {
-                                                                        for class_data in item_tree
-                                                                            .classes
-                                                                            .values()
-                                                                        {
-                                                                            if class_data.name
-                                                                                == *class_name
-                                                                            {
-                                                                                let mut merged =
-                                                                                    class_data
-                                                                                        .generic_params
-                                                                                        .clone();
-                                                                                merged.extend(gp);
-                                                                                gp = merged;
-                                                                                break;
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                            break;
-                                                        }
-                                                    }
-                                                    break;
-                                                }
-                                                ScopeKind::Let => {
-                                                    current = scope.parent;
-                                                }
-                                                _ => break,
-                                            }
-                                        }
-                                        gp
-                                    };
-                                    for p in &func_def.generic_params {
-                                        if !generic_params.contains(p) {
-                                            generic_params.push(p.clone());
-                                        }
-                                    }
-                                    builder.set_generic_params(generic_params.clone());
-                                    for (i, param) in func_def.params.iter().enumerate() {
-                                        let param_ty = param
-                                            .type_expr
-                                            .as_ref()
-                                            .map(|ste| {
-                                                crate::lower_type_expr::lower_type_expr_in_ns(
-                                                    db,
-                                                    &ste.expr,
-                                                    pkg_items,
-                                                    &pkg_info.namespace_path,
-                                                    &generic_params,
-                                                    &mut Vec::new(),
+                            // Seed builder with lambda params.
+                            // Mirror the Function-branch merge: a lambda assigned via
+                            // `let f = || { ... reflect.type_of<T>() }` inside a generic
+                            // method/function must still see the enclosing function's
+                            // generic params (and any class-level params if the
+                            // enclosing function is a method).  The `Let` ancestor
+                            // hides those; walk up to the nearest `Function` scope to
+                            // recover them.
+                            let mut generic_params: Vec<Name> = {
+                                let mut gp: Vec<Name> = Vec::new();
+                                let mut current = ancestor_scope.parent;
+                                while let Some(fsi) = current {
+                                    let scope = &index.scopes[fsi.index() as usize];
+                                    match &scope.kind {
+                                        ScopeKind::Function => {
+                                            let func_name =
+                                                scope.name.as_ref().unwrap_or_else(|| {
+                                                    unreachable!(
+                                                        "Functions should always have names"
+                                                    )
+                                                });
+                                            if let Some((_, func_data)) = item_tree
+                                                .find_function_by_name_and_span(
+                                                    func_name,
+                                                    scope.range,
                                                 )
-                                            })
-                                            .or_else(|| {
-                                                contextual_param_tys
-                                                    .as_ref()
-                                                    .and_then(|pts| pts.get(i))
-                                                    .map(|param| param.ty.clone())
-                                            })
-                                            .unwrap_or(Ty::Unknown {
-                                                attr: TyAttr::default(),
-                                            });
-                                        builder.add_local(param.name.clone(), param_ty.clone());
-                                        builder.param_types.push((param.name.clone(), param_ty));
-                                    }
-                                    if let Some(root_expr) = lambda_body.root_expr {
-                                        builder.infer_expr(root_expr, lambda_body);
+                                            {
+                                                gp.clone_from(&func_data.generic_params);
+                                                if let Some(grandparent_fsi) = scope.parent {
+                                                    let grandparent_scope = &index.scopes
+                                                        [grandparent_fsi.index() as usize];
+                                                    if let Scope {
+                                                        kind: ScopeKind::Class,
+                                                        name: Some(class_name),
+                                                        ..
+                                                    } = grandparent_scope
+                                                        && let Some((_, class_data)) =
+                                                            item_tree.find_class_by_name(class_name)
+                                                    {
+                                                        let mut merged =
+                                                            class_data.generic_params.clone();
+                                                        merged.extend(gp);
+                                                        gp = merged;
+                                                    }
+                                                }
+                                            }
+                                            break;
+                                        }
+                                        ScopeKind::Let => {
+                                            current = scope.parent;
+                                        }
+                                        _ => break,
                                     }
                                 }
+                                gp
+                            };
+                            for p in &func_def.generic_params {
+                                if !generic_params.contains(p) {
+                                    generic_params.push(p.clone());
+                                }
                             }
-                            break 'ancestor_walk;
+                            builder.set_generic_params(generic_params.clone());
+                            for (i, param) in func_def.params.iter().enumerate() {
+                                let param_ty = param
+                                    .type_expr
+                                    .as_ref()
+                                    .map(|ste| {
+                                        crate::lower_type_expr::lower_type_expr_in_ns(
+                                            db,
+                                            &ste.expr,
+                                            pkg_items,
+                                            &pkg_info.namespace_path,
+                                            &generic_params,
+                                            &mut Vec::new(),
+                                        )
+                                    })
+                                    .or_else(|| {
+                                        contextual_param_tys
+                                            .as_ref()
+                                            .and_then(|pts| pts.get(i))
+                                            .map(|param| param.ty.clone())
+                                    })
+                                    .unwrap_or(Ty::Unknown {
+                                        attr: TyAttr::default(),
+                                    });
+                                builder.add_local(param.name.clone(), param_ty.clone());
+                                builder.param_types.push((param.name.clone(), param_ty));
+                            }
+                            if let Some(root_expr) = lambda_body.root_expr {
+                                builder.infer_expr(root_expr, lambda_body);
+                            }
                         }
+                        break 'ancestor_walk;
                     }
                     _ => {
                         // Continue walking up ancestors (e.g., nested lambda inside lambda)
@@ -1148,18 +1121,19 @@ pub fn infer_scope_types<'db>(
             // Top-level let binding — find the matching let in the item tree
             // and type-infer its initializer expression.
             let item_tree = baml_compiler2_ppir::file_item_tree(db, file);
-            for (local_id, let_data) in &item_tree.lets {
-                if let_data.span == scope.range && scope.name.as_ref() == Some(&let_data.name) {
-                    let let_loc = LetLoc::new(db, file, *local_id);
-                    let body = baml_compiler2_hir::body::let_body(db, let_loc);
+            let let_name = scope
+                .name
+                .as_ref()
+                .unwrap_or_else(|| unreachable!("Lets should always have names"));
+            if let Some((local_id, _)) = item_tree.find_let_by_name(let_name) {
+                let let_loc = LetLoc::new(db, file, local_id);
+                let body = baml_compiler2_hir::body::let_body(db, let_loc);
 
-                    if let LetBody::Expr(expr_body) = body.as_ref() {
-                        // Infer the root expression type bottom-up.
-                        if let Some(root_expr) = expr_body.root_expr {
-                            builder.infer_expr(root_expr, expr_body);
-                        }
-                    }
-                    break;
+                if let LetBody::Expr(expr_body) = body.as_ref()
+                    && let Some(root_expr) = expr_body.root_expr
+                {
+                    // Infer the root expression type bottom-up.
+                    builder.infer_expr(root_expr, expr_body);
                 }
             }
         }
@@ -1470,39 +1444,34 @@ pub fn render_scope_diagnostics<'db>(
                 let ancestor = &index.scopes[ancestor_fsi.index() as usize];
                 match &ancestor.kind {
                     ScopeKind::Function => {
-                        for func_data in item_tree.functions.values() {
-                            if func_data.span == ancestor.range
-                                && ancestor.name.as_ref() == Some(&func_data.name)
+                        let Some(name) = ancestor.name.as_ref() else {
+                            continue;
+                        };
+                        if let Some((_, func_data)) =
+                            item_tree.find_function_by_name_and_span(name, ancestor.range)
+                        {
+                            if let Some(baml_compiler2_ast::FunctionBodyDef::Expr(ref body, ref sm)) =
+                                func_data.body
+                                && let Some((_, _, lambda_sm, _)) =
+                                    find_lambda_by_span(body, sm, lambda_span)
                             {
-                                if let Some(baml_compiler2_ast::FunctionBodyDef::Expr(
-                                    ref body,
-                                    ref sm,
-                                )) = func_data.body
-                                {
-                                    if let Some((_, _, lambda_sm, _)) =
-                                        find_lambda_by_span(body, sm, lambda_span)
-                                    {
-                                        found_sm = Some(lambda_sm.clone());
-                                    }
-                                }
-                                break 'ancestor;
+                                found_sm = Some(lambda_sm.clone());
                             }
+                            break 'ancestor;
                         }
                     }
                     ScopeKind::Let => {
-                        for let_data in item_tree.lets.values() {
-                            if let_data.span == ancestor.range
-                                && ancestor.name.as_ref() == Some(&let_data.name)
+                        let Some(name) = ancestor.name.as_ref() else {
+                            continue;
+                        };
+                        if let Some((_, let_data)) = item_tree.find_let_by_name(name) {
+                            if let Some((ref body, ref sm)) = let_data.initializer
+                                && let Some((_, _, lambda_sm, _)) =
+                                    find_lambda_by_span(body, sm, lambda_span)
                             {
-                                if let Some((ref body, ref sm)) = let_data.initializer {
-                                    if let Some((_, _, lambda_sm, _)) =
-                                        find_lambda_by_span(body, sm, lambda_span)
-                                    {
-                                        found_sm = Some(lambda_sm.clone());
-                                    }
-                                }
-                                break 'ancestor;
+                                found_sm = Some(lambda_sm.clone());
                             }
+                            break 'ancestor;
                         }
                     }
                     _ => {}

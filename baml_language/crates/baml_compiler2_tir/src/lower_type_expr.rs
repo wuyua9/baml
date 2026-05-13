@@ -159,10 +159,10 @@ pub fn lower_type_expr_in_ns(
                 }
             } else {
                 // Check if this is a generic type parameter (e.g. T, K, V).
-                if segments.len() == 1 {
-                    if generic_params.iter().any(|p| *p == segments[0]) {
-                        return Ty::TypeVar(segments[0].clone(), TyAttr::default());
-                    }
+                if let [single] = segments.as_slice()
+                    && generic_params.iter().any(|p| p == single)
+                {
+                    return Ty::TypeVar(single.clone(), TyAttr::default());
                 }
                 // Enum-variant fallback: a path like `Status.Active` (or
                 // `pkg.ns.Status.Active`) won't resolve as a type — `Active`

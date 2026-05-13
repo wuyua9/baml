@@ -4435,57 +4435,39 @@ impl<'db> TypeInferenceBuilder<'db> {
     }
 
     fn ty_contains_recovery_unknown(ty: &Ty) -> bool {
-        match ty {
-            Ty::Unknown { .. } | Ty::BuiltinUnknown { .. } | Ty::Error { .. } => true,
-            Ty::Class(_, args, _) | Ty::Union(args, _) => {
-                args.iter().any(Self::ty_contains_recovery_unknown)
-            }
-            Ty::List(elem, _) | Ty::EvolvingList(elem, _) | Ty::Optional(elem, _) => {
-                Self::ty_contains_recovery_unknown(elem)
-            }
-            Ty::Map(key, value, _) | Ty::EvolvingMap(key, value, _) => {
-                Self::ty_contains_recovery_unknown(key) || Self::ty_contains_recovery_unknown(value)
-            }
-            Ty::Function {
-                params,
-                ret,
-                throws,
-                ..
-            } => {
-                params
-                    .iter()
-                    .any(|param| Self::ty_contains_recovery_unknown(&param.ty))
-                    || Self::ty_contains_recovery_unknown(ret)
-                    || Self::ty_contains_recovery_unknown(throws)
-            }
-            Ty::Enum(..)
-            | Ty::EnumVariant(..)
-            | Ty::TypeAlias(..)
-            | Ty::Primitive(..)
-            | Ty::Literal(..)
-            | Ty::TypeVar(..)
-            | Ty::Never { .. }
-            | Ty::Void { .. }
-            | Ty::RustType { .. }
-            | Ty::Type { .. } => false,
-        }
+        Self::ty_contains_any(ty, &|t| {
+            matches!(
+                t,
+                Ty::Unknown { .. } | Ty::BuiltinUnknown { .. } | Ty::Error { .. }
+            )
+        })
     }
 
     fn ty_contains_unfilled_generic_class(ty: &Ty) -> bool {
+        Self::ty_contains_any(
+            ty,
+            &|t| matches!(t, Ty::Class(qn, type_args, _) if type_args.is_empty() && !qn.generic_params.is_empty()),
+        )
+    }
+
+    /// Returns `true` if `predicate` holds for `ty` or any nested type reachable
+    /// through structural recursion (class type-args, union members, list/map/
+    /// optional elements, function param/ret/throws). Leaf variants that don't
+    /// nest other types (primitives, literals, type vars, enum types, etc.) are
+    /// tested via `predicate` only.
+    fn ty_contains_any(ty: &Ty, predicate: &dyn Fn(&Ty) -> bool) -> bool {
+        if predicate(ty) {
+            return true;
+        }
         match ty {
-            Ty::Class(qn, type_args, _) => {
-                type_args.is_empty() && !qn.generic_params.is_empty()
-                    || type_args
-                        .iter()
-                        .any(Self::ty_contains_unfilled_generic_class)
+            Ty::Class(_, args, _) | Ty::Union(args, _) => {
+                args.iter().any(|t| Self::ty_contains_any(t, predicate))
             }
-            Ty::Union(args, _) => args.iter().any(Self::ty_contains_unfilled_generic_class),
             Ty::List(elem, _) | Ty::EvolvingList(elem, _) | Ty::Optional(elem, _) => {
-                Self::ty_contains_unfilled_generic_class(elem)
+                Self::ty_contains_any(elem, predicate)
             }
             Ty::Map(key, value, _) | Ty::EvolvingMap(key, value, _) => {
-                Self::ty_contains_unfilled_generic_class(key)
-                    || Self::ty_contains_unfilled_generic_class(value)
+                Self::ty_contains_any(key, predicate) || Self::ty_contains_any(value, predicate)
             }
             Ty::Function {
                 params,
@@ -4495,9 +4477,9 @@ impl<'db> TypeInferenceBuilder<'db> {
             } => {
                 params
                     .iter()
-                    .any(|param| Self::ty_contains_unfilled_generic_class(&param.ty))
-                    || Self::ty_contains_unfilled_generic_class(ret)
-                    || Self::ty_contains_unfilled_generic_class(throws)
+                    .any(|param| Self::ty_contains_any(&param.ty, predicate))
+                    || Self::ty_contains_any(ret, predicate)
+                    || Self::ty_contains_any(throws, predicate)
             }
             Ty::Enum(..)
             | Ty::EnumVariant(..)
@@ -5982,136 +5964,51 @@ impl<'db> TypeInferenceBuilder<'db> {
             }
             Ty::List(element_ty, _) => {
                 // Bridge: int[] → Array<int> — resolve via builtin Array class.
-                self.resolve_builtin_member(&["Array"], &[element_ty.as_ref().clone()], member, at)
-                    .unwrap_or_else(|| {
-                        self.context.report_at_member_simple(
-                            TirTypeError::UnresolvedMember {
-                                base_type: base_ty.clone(),
-                                member: member.clone(),
-                            },
-                            at,
-                        );
-                        Ty::Unknown {
-                            attr: TyAttr::default(),
-                        }
-                    })
+                self.resolve_builtin_member_or_error(
+                    &["Array"],
+                    &[element_ty.as_ref().clone()],
+                    member,
+                    at,
+                    base_ty,
+                )
             }
             Ty::Map(key_ty, val_ty, _) => {
                 // Bridge: map<string, int> → Map<string, int>
-                self.resolve_builtin_member(
+                self.resolve_builtin_member_or_error(
                     &["Map"],
                     &[key_ty.as_ref().clone(), val_ty.as_ref().clone()],
                     member,
                     at,
+                    base_ty,
                 )
-                .unwrap_or_else(|| {
-                    self.context.report_at_member_simple(
-                        TirTypeError::UnresolvedMember {
-                            base_type: base_ty.clone(),
-                            member: member.clone(),
-                        },
-                        at,
-                    );
-                    Ty::Unknown {
-                        attr: TyAttr::default(),
-                    }
-                })
             }
             Ty::Primitive(PrimitiveType::String, _)
             | Ty::Literal(baml_base::Literal::String(_), _, _) => {
                 // Bridge: string / string-literal → String class
-                self.resolve_builtin_member(&["String"], &[], member, at)
-                    .unwrap_or_else(|| {
-                        self.context.report_at_member_simple(
-                            TirTypeError::UnresolvedMember {
-                                base_type: base_ty.clone(),
-                                member: member.clone(),
-                            },
-                            at,
-                        );
-                        Ty::Unknown {
-                            attr: TyAttr::default(),
-                        }
-                    })
+                self.resolve_builtin_member_or_error(&["String"], &[], member, at, base_ty)
             }
             // int literal / int → Int companion class
             Ty::Primitive(PrimitiveType::Int, _)
-            | Ty::Literal(baml_base::Literal::Int(_), _, _) => self
-                .resolve_builtin_member(&["Int"], &[], member, at)
-                .unwrap_or_else(|| {
-                    self.context.report_at_member_simple(
-                        TirTypeError::UnresolvedMember {
-                            base_type: base_ty.clone(),
-                            member: member.clone(),
-                        },
-                        at,
-                    );
-                    Ty::Unknown {
-                        attr: TyAttr::default(),
-                    }
-                }),
+            | Ty::Literal(baml_base::Literal::Int(_), _, _) => {
+                self.resolve_builtin_member_or_error(&["Int"], &[], member, at, base_ty)
+            }
             // float literal / float → Float companion class
             Ty::Primitive(PrimitiveType::Float, _)
-            | Ty::Literal(baml_base::Literal::Float(_), _, _) => self
-                .resolve_builtin_member(&["Float"], &[], member, at)
-                .unwrap_or_else(|| {
-                    self.context.report_at_member_simple(
-                        TirTypeError::UnresolvedMember {
-                            base_type: base_ty.clone(),
-                            member: member.clone(),
-                        },
-                        at,
-                    );
-                    Ty::Unknown {
-                        attr: TyAttr::default(),
-                    }
-                }),
+            | Ty::Literal(baml_base::Literal::Float(_), _, _) => {
+                self.resolve_builtin_member_or_error(&["Float"], &[], member, at, base_ty)
+            }
             // bool literal / bool → Bool companion class
             Ty::Primitive(PrimitiveType::Bool, _)
-            | Ty::Literal(baml_base::Literal::Bool(_), _, _) => self
-                .resolve_builtin_member(&["Bool"], &[], member, at)
-                .unwrap_or_else(|| {
-                    self.context.report_at_member_simple(
-                        TirTypeError::UnresolvedMember {
-                            base_type: base_ty.clone(),
-                            member: member.clone(),
-                        },
-                        at,
-                    );
-                    Ty::Unknown {
-                        attr: TyAttr::default(),
-                    }
-                }),
+            | Ty::Literal(baml_base::Literal::Bool(_), _, _) => {
+                self.resolve_builtin_member_or_error(&["Bool"], &[], member, at, base_ty)
+            }
             // null / Null companion class
-            Ty::Primitive(PrimitiveType::Null, _) => self
-                .resolve_builtin_member(&["Null"], &[], member, at)
-                .unwrap_or_else(|| {
-                    self.context.report_at_member_simple(
-                        TirTypeError::UnresolvedMember {
-                            base_type: base_ty.clone(),
-                            member: member.clone(),
-                        },
-                        at,
-                    );
-                    Ty::Unknown {
-                        attr: TyAttr::default(),
-                    }
-                }),
+            Ty::Primitive(PrimitiveType::Null, _) => {
+                self.resolve_builtin_member_or_error(&["Null"], &[], member, at, base_ty)
+            }
             Ty::Type { .. } => {
                 // Bridge: type → TypeValue companion class (provides `.to_string()`, etc.)
-                self.resolve_builtin_member(&["TypeValue"], &[], member, at)
-                    .unwrap_or_else(|| {
-                        self.context.report_at_member_simple(
-                            TirTypeError::UnresolvedMember {
-                                base_type: base_ty.clone(),
-                                member: member.clone(),
-                            },
-                            at,
-                        );
-                        Ty::Unknown {
-                            attr: TyAttr::default(),
-                        }
-                    })
+                self.resolve_builtin_member_or_error(&["TypeValue"], &[], member, at, base_ty)
             }
             Ty::Primitive(
                 p @ (PrimitiveType::Uint8Array
@@ -6122,19 +6019,13 @@ impl<'db> TypeInferenceBuilder<'db> {
                 _,
             ) => {
                 // Bridge: media / binary primitives with builtin companion classes
-                self.resolve_builtin_member(p.builtin_class_path(), &[], member, at)
-                    .unwrap_or_else(|| {
-                        self.context.report_at_member_simple(
-                            TirTypeError::UnresolvedMember {
-                                base_type: base_ty.clone(),
-                                member: member.clone(),
-                            },
-                            at,
-                        );
-                        Ty::Unknown {
-                            attr: TyAttr::default(),
-                        }
-                    })
+                self.resolve_builtin_member_or_error(
+                    p.builtin_class_path(),
+                    &[],
+                    member,
+                    at,
+                    base_ty,
+                )
             }
             // Universal `to_json` / `from_json` on generic type variables.
             //
@@ -6919,6 +6810,33 @@ impl<'db> TypeInferenceBuilder<'db> {
             }
             BuiltinResolution::Field(ty) => Some(ty),
         }
+    }
+
+    /// Like [`resolve_builtin_member`] but reports `UnresolvedMember` and
+    /// returns `Ty::Unknown` when the lookup fails — collapses the
+    /// `.unwrap_or_else(|| { report; Unknown })` pattern at primitive/
+    /// container bridge sites.
+    fn resolve_builtin_member_or_error(
+        &mut self,
+        class_path: &[&str],
+        type_args: &[Ty],
+        member: &Name,
+        at: ExprId,
+        base_ty: &Ty,
+    ) -> Ty {
+        self.resolve_builtin_member(class_path, type_args, member, at)
+            .unwrap_or_else(|| {
+                self.context.report_at_member_simple(
+                    TirTypeError::UnresolvedMember {
+                        base_type: base_ty.clone(),
+                        member: member.clone(),
+                    },
+                    at,
+                );
+                Ty::Unknown {
+                    attr: TyAttr::default(),
+                }
+            })
     }
 
     fn resolve_builtin_method(

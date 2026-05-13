@@ -365,6 +365,25 @@ impl ItemTree {
         id
     }
 
+    /// Look up a function by both name and span.
+    ///
+    /// Span is required because methods on different classes can share a bare
+    /// name (e.g. auto-derived `to_json` on every class with auto-derive), so
+    /// name alone is non-unique within `item_tree.functions`. Companion
+    /// functions (e.g. `Foo$parse`) share the parent's span but have distinct
+    /// names, so both checks together uniquely identify one function.
+    pub fn find_function_by_name_and_span(
+        &self,
+        name: &Name,
+        span: TextRange,
+    ) -> Option<(LocalItemId<FunctionMarker>, &Function)> {
+        let h = hash_name(name);
+        self.functions
+            .iter()
+            .find(|(id, func)| id.name_hash() == h && func.name == *name && func.span == span)
+            .map(|(id, func)| (*id, func))
+    }
+
     pub fn alloc_class(&mut self, c: &ast::ClassDef) -> LocalItemId<ClassMarker> {
         let id = self.alloc_id(ItemKind::Class, &c.name);
         let fields = c
@@ -403,6 +422,14 @@ impl ItemTree {
         }
     }
 
+    pub fn find_class_by_name(&self, name: &Name) -> Option<(LocalItemId<ClassMarker>, &Class)> {
+        let h = hash_name(name);
+        self.classes
+            .iter()
+            .find(|(id, class)| id.name_hash() == h && class.name == *name)
+            .map(|(id, class)| (*id, class))
+    }
+
     pub fn alloc_enum(&mut self, e: &ast::EnumDef) -> LocalItemId<EnumMarker> {
         let id = self.alloc_id(ItemKind::Enum, &e.name);
         let variants = e
@@ -425,6 +452,14 @@ impl ItemTree {
             },
         );
         id
+    }
+
+    pub fn find_enum_by_name(&self, name: &Name) -> Option<(LocalItemId<EnumMarker>, &Enum)> {
+        let h = hash_name(name);
+        self.enums
+            .iter()
+            .find(|(id, enum_)| id.name_hash() == h && enum_.name == *name)
+            .map(|(id, enum_)| (*id, enum_))
     }
 
     /// Populate source map spans for a class that was allocated via `alloc_class`.
@@ -471,6 +506,17 @@ impl ItemTree {
         id
     }
 
+    pub fn find_type_alias_by_name(
+        &self,
+        name: &Name,
+    ) -> Option<(LocalItemId<TypeAliasMarker>, &TypeAlias)> {
+        let h = hash_name(name);
+        self.type_aliases
+            .iter()
+            .find(|(id, alias)| id.name_hash() == h && alias.name == *name)
+            .map(|(id, alias)| (*id, alias))
+    }
+
     pub fn alloc_client(&mut self, c: &ast::ClientDef) -> LocalItemId<ClientMarker> {
         let id = self.alloc_id(ItemKind::Client, &c.name);
         let provider = c
@@ -502,6 +548,14 @@ impl ItemTree {
         id
     }
 
+    pub fn find_client_by_name(&self, name: &Name) -> Option<(LocalItemId<ClientMarker>, &Client)> {
+        let h = hash_name(name);
+        self.clients
+            .iter()
+            .find(|(id, client)| id.name_hash() == h && client.name == *name)
+            .map(|(id, client)| (*id, client))
+    }
+
     pub fn alloc_test(&mut self, t: &ast::TestDef) -> LocalItemId<TestMarker> {
         let id = self.alloc_id(ItemKind::Test, &t.name);
         // Extract function_refs from config_items (key "functions" or "function")
@@ -530,6 +584,14 @@ impl ItemTree {
         id
     }
 
+    pub fn find_test_by_name(&self, name: &Name) -> Option<(LocalItemId<TestMarker>, &Test)> {
+        let h = hash_name(name);
+        self.tests
+            .iter()
+            .find(|(id, test)| id.name_hash() == h && test.name == *name)
+            .map(|(id, test)| (*id, test))
+    }
+
     pub fn alloc_generator(&mut self, g: &ast::GeneratorDef) -> LocalItemId<GeneratorMarker> {
         let id = self.alloc_id(ItemKind::Generator, &g.name);
         let config_items = g
@@ -548,6 +610,17 @@ impl ItemTree {
             },
         );
         id
+    }
+
+    pub fn find_generator_by_name(
+        &self,
+        name: &Name,
+    ) -> Option<(LocalItemId<GeneratorMarker>, &Generator)> {
+        let h = hash_name(name);
+        self.generators
+            .iter()
+            .find(|(id, generator)| id.name_hash() == h && generator.name == *name)
+            .map(|(id, generator)| (*id, generator))
     }
 
     /// Populate source map spans for a generator that was allocated via
@@ -593,6 +666,17 @@ impl ItemTree {
         id
     }
 
+    pub fn find_template_string_by_name(
+        &self,
+        name: &Name,
+    ) -> Option<(LocalItemId<TemplateStringMarker>, &TemplateString)> {
+        let h = hash_name(name);
+        self.template_strings
+            .iter()
+            .find(|(id, template_string)| id.name_hash() == h && template_string.name == *name)
+            .map(|(id, template_string)| (*id, template_string))
+    }
+
     pub fn alloc_retry_policy(
         &mut self,
         rp: &ast::RetryPolicyDef,
@@ -617,6 +701,17 @@ impl ItemTree {
         id
     }
 
+    pub fn find_retry_policy_by_name(
+        &self,
+        name: &Name,
+    ) -> Option<(LocalItemId<RetryPolicyMarker>, &RetryPolicy)> {
+        let h = hash_name(name);
+        self.retry_policies
+            .iter()
+            .find(|(id, retry_policy)| id.name_hash() == h && retry_policy.name == *name)
+            .map(|(id, retry_policy)| (*id, retry_policy))
+    }
+
     pub fn alloc_let(&mut self, l: &ast::LetDef) -> LocalItemId<LetMarker> {
         let id = self.alloc_id(ItemKind::Let, &l.name);
         self.lets.insert(
@@ -630,6 +725,14 @@ impl ItemTree {
             },
         );
         id
+    }
+
+    pub fn find_let_by_name(&self, name: &Name) -> Option<(LocalItemId<LetMarker>, &Let)> {
+        let h = hash_name(name);
+        self.lets
+            .iter()
+            .find(|(id, let_)| id.name_hash() == h && let_.name == *name)
+            .map(|(id, let_)| (*id, let_))
     }
 }
 
