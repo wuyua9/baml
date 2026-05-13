@@ -1,3 +1,18 @@
+//! Per-call-site analysis bridging type-inferred call graphs and throw
+//! summaries.
+//!
+//! At each call site the type checker has resolved a [`MemberResolution`]
+//! pointing at the callee's [`FunctionLoc`]. This module turns that into a
+//! concrete throw `Ty` for the call expression by combining:
+//!   * the callee's pre-computed transitive throw set (via
+//!     [`function_throw_sets`] from [`crate::throw_inference`]),
+//!   * any per-call instantiation (generic type-arg substitution),
+//!   * coercions inferred from the actual argument types.
+//!
+//! Implements `ThrowsAnalysisContext` so [`crate::throws_analysis`] can use
+//! call-site instantiation when collecting escaping throws inside a callee
+//! summary computation.
+
 use std::collections::BTreeSet;
 
 use baml_base::Name;

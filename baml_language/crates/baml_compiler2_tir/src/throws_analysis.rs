@@ -1,3 +1,21 @@
+//! Per-expression escaping-throws walker.
+//!
+//! Distinct from [`crate::throw_inference`], which runs as a Salsa pass over
+//! the whole call graph to compute per-function transitive throw sets. This
+//! module is the *consumer* side: walks one [`ExprBody`] and collects the
+//! set of types that escape (i.e. propagate past `catch`) at each expression
+//! position.
+//!
+//! The walker is parameterized by `ThrowsAnalysisContext` so different
+//! callers can plug in their own per-expression lookups: the type-checking
+//! builder uses it during inference (with full type info available); the
+//! [`crate::callable`] analyzer uses it for callee summaries (with only
+//! pre-computed throw sets).
+//!
+//! Both consumers ultimately route through [`flatten_ty_to_facts`] (defined
+//! in `throw_inference`) to decompose union/optional throw types into the
+//! same flat fact set.
+
 use std::collections::BTreeSet;
 
 use baml_compiler2_ast::{Expr, ExprBody, ExprId, Stmt, StmtId};

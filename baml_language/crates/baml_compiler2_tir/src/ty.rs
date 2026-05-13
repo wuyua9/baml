@@ -502,33 +502,43 @@ impl Ty {
         Ty::Primitive(p, TyAttr::default())
     }
 
+    /// `null` primitive with default attributes.
     pub fn null() -> Ty {
         Self::primitive(PrimitiveType::Null)
     }
+    /// `int` primitive with default attributes.
     pub fn int() -> Ty {
         Self::primitive(PrimitiveType::Int)
     }
+    /// `float` primitive with default attributes.
     pub fn float() -> Ty {
         Self::primitive(PrimitiveType::Float)
     }
+    /// `bool` primitive with default attributes.
     pub fn bool() -> Ty {
         Self::primitive(PrimitiveType::Bool)
     }
+    /// `string` primitive with default attributes.
     pub fn string() -> Ty {
         Self::primitive(PrimitiveType::String)
     }
+    /// `uint8array` (binary) primitive with default attributes.
     pub fn uint8_array() -> Ty {
         Self::primitive(PrimitiveType::Uint8Array)
     }
+    /// `image` media primitive with default attributes.
     pub fn image() -> Ty {
         Self::primitive(PrimitiveType::Image)
     }
+    /// `audio` media primitive with default attributes.
     pub fn audio() -> Ty {
         Self::primitive(PrimitiveType::Audio)
     }
+    /// `video` media primitive with default attributes.
     pub fn video() -> Ty {
         Self::primitive(PrimitiveType::Video)
     }
+    /// `pdf` media primitive with default attributes.
     pub fn pdf() -> Ty {
         Self::primitive(PrimitiveType::Pdf)
     }
@@ -541,10 +551,12 @@ impl Ty {
     /// that don't nest other types (primitives, literals, type vars, enum
     /// types, etc.) are tested via `predicate` only and don't recurse.
     ///
-    /// Short-circuits on the first `true` return.
-    ///
-    /// Accepts `FnMut` so callers can thread mutable state (e.g. visited-set
-    /// guards for alias-cycle detection).
+    /// Visit order: `predicate` is called on `self` first (pre-order), then
+    /// on each structural child in declaration order — `Map` key before
+    /// value; `Function` params (in order) before ret before throws — and
+    /// short-circuits on the first `true` return. `FnMut` predicates with
+    /// side effects (e.g. the alias-cycle visited/stack guards) can rely on
+    /// this order.
     pub fn contains_any<F: FnMut(&Ty) -> bool>(&self, mut predicate: F) -> bool {
         self.contains_any_inner(&mut predicate)
     }

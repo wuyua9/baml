@@ -4,6 +4,11 @@
 //! set over the call graph. Functions with declared `throws` clauses act as
 //! firewalls: their declared set becomes caller-visible, replacing body-derived
 //! facts for propagation.
+//!
+//! See also: [`crate::throws_analysis`] is the *consumer* side — a per-
+//! expression escaping-throws walker used during type checking and callable
+//! summary computation. This module provides the call-graph pre-pass; that
+//! one walks individual expression bodies.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
