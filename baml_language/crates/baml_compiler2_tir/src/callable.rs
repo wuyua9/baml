@@ -169,7 +169,7 @@ fn named_callee_key<'db>(
         return Some(callable_key(db, *func_loc));
     }
 
-    let segments = crate::throws_analysis::expr_to_path_segments(callee_expr_id, body)?;
+    let segments = crate::throw_inference::expr_to_path(callee_expr_id, body)?;
     let res_ctx = package_resolution_context(db, pkg_id);
     let (_, definition) = res_ctx.resolve_value(db, &segments, ns_context)?;
     let baml_compiler2_hir::contributions::Definition::Function(func_loc) = definition else {

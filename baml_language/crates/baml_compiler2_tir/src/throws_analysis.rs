@@ -1,6 +1,5 @@
 use std::collections::BTreeSet;
 
-use baml_base::Name;
 use baml_compiler2_ast::{Expr, ExprBody, ExprId, Stmt, StmtId};
 
 use crate::{throw_inference::flatten_ty_to_facts, ty::Ty};
@@ -19,18 +18,6 @@ pub(crate) trait ThrowsAnalysisContext {
 
     fn named_callee_summary(&self, callee_expr_id: ExprId, body: &ExprBody)
     -> Option<BTreeSet<Ty>>;
-}
-
-pub(crate) fn expr_to_path_segments(expr_id: ExprId, body: &ExprBody) -> Option<Vec<Name>> {
-    match &body.exprs[expr_id] {
-        Expr::Path(segments) if !segments.is_empty() => Some(segments.clone()),
-        Expr::MemberAccess { base, member } => {
-            let mut base_segments = expr_to_path_segments(*base, body)?;
-            base_segments.push(member.clone());
-            Some(base_segments)
-        }
-        _ => None,
-    }
 }
 
 pub(crate) fn collect_escaping_throws<C: ThrowsAnalysisContext>(

@@ -5069,7 +5069,7 @@ impl<'db> TypeInferenceBuilder<'db> {
     }
 
     fn call_target_name(&self, callee_expr_id: ExprId, body: &ExprBody) -> Option<Name> {
-        let segments = crate::throws_analysis::expr_to_path_segments(callee_expr_id, body)?;
+        let segments = crate::throw_inference::expr_to_path(callee_expr_id, body)?;
         if segments.len() < 2 {
             // Single-segment path (free function) — return as-is.
             return if segments.is_empty() {
