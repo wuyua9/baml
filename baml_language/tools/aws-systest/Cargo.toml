@@ -1,0 +1,15 @@
+[package]
+name = "aws-systest"
+version = "0.1.0"
+edition = "2021"
+
+# Own detached workspace so the repo workspace build is unaffected.
+[workspace]
+
+[dependencies]
+aws_config = { path = "../../forks/aws-config", package = "forked_aws_config" }
+aws_sigv4 = { path = "../../forks/aws-sigv4", package = "forked_aws_sigv4" }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "time", "fs"] }
+async-trait = "0.1"
+serde_json = "1"
